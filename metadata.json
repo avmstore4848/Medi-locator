@@ -1,0 +1,6 @@
+{
+  "name": "MEDI LOCATOR — All India Medical Store Directory",
+  "description": "Multi-tenant All-India medical store locator, pharmacy visit tracker, staff workspace manager, and cloud-backed directory.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,801 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptionalStr(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isSuperAdmin() {
+      return isVerified() && (
+        request.auth.token.email.lower() == 'avmstore4848@gmail.com' ||
+        exists(/databases/$(database)/documents/super_admins/$(request.auth.uid))
+      );
+    }
+
+    function getWorkspace(workspaceId) {
+      return get(/databases/$(database)/documents/workspaces/$(workspaceId));
+    }
+
+    function workspaceExists(workspaceId) {
+      return exists(/databases/$(database)/documents/workspaces/$(workspaceId));
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isVerified() && workspaceExists(workspaceId) &&
+        getWorkspace(workspaceId).data.ownerUid == request.auth.uid;
+    }
+
+    function isActiveStaff(workspaceId) {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/workspaces/$(workspaceId)/staff/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/workspaces/$(workspaceId)/staff/$(request.auth.uid)).data.status == 'ACTIVE';
+    }
+
+    function getStaffData(workspaceId) {
+      return get(/databases/$(database)/documents/workspaces/$(workspaceId)/staff/$(request.auth.uid)).data;
+    }
+
+    function isWorkspaceMember(workspaceId) {
+      return isWorkspaceOwner(workspaceId) || isActiveStaff(workspaceId);
+    }
+
+    function isWorkspaceAccessible(workspaceId) {
+      let ws = getWorkspace(workspaceId).data;
+      return (
+        (ws.accountStatus == 'APPROVED' && (!('accessExpiresAt' in ws) || ws.accessExpiresAt == null || request.time < ws.accessExpiresAt)) ||
+        (ws.accountStatus == 'TRIAL' && ws.trialEndAt is timestamp && request.time <= ws.trialEndAt)
+      );
+    }
+
+    function staffHasPerm(workspaceId, permKey) {
+      return isWorkspaceOwner(workspaceId) || (
+        isActiveStaff(workspaceId) &&
+        getStaffData(workspaceId).permissions[permKey] == true
+      );
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'workspaceId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'phone', 'role', 'workspaceId', 'staffId', 'createdAt', 'updatedAt']) &&
+        data.uid == request.auth.uid &&
+        isValidId(data.uid) &&
+        isNonEmptyStr(data.email, 200) &&
+        data.email.lower() == request.auth.token.email.lower() &&
+        isNonEmptyStr(data.displayName, 120) &&
+        (!('phone' in data) || isOptionalStr(data.phone, 30)) &&
+        data.role in ['SUPER_ADMIN', 'WORKSPACE_ADMIN', 'STAFF'] &&
+        isValidId(data.workspaceId) &&
+        (!('staffId' in data) || isOptionalStr(data.staffId, 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSuperAdmin(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'grantedAt']) &&
+        isValidId(data.uid) &&
+        isNonEmptyStr(data.email, 200) &&
+        data.grantedAt is timestamp;
+    }
+
+    function isValidWorkspace(data) {
+      return data.keys().hasAll([
+          'workspaceId', 'ownerUid', 'ownerEmail', 'ownerName', 'businessName',
+          'accountStatus', 'trialStartAt', 'trialEndAt', 'autoBackupEnabled',
+          'lastBackupStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'ownerUid', 'ownerEmail', 'ownerName', 'businessName',
+          'accountStatus', 'trialStartAt', 'trialEndAt', 'approvedAt', 'approvedBy',
+          'accessExpiresAt', 'rejectionReason', 'lastAutoBackupAt', 'lastBackupStatus',
+          'autoBackupEnabled', 'totalMedicals', 'totalVisits', 'settings',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.workspaceId) &&
+        isValidId(data.ownerUid) &&
+        isNonEmptyStr(data.ownerEmail, 200) &&
+        isNonEmptyStr(data.ownerName, 120) &&
+        isNonEmptyStr(data.businessName, 160) &&
+        data.accountStatus in ['TRIAL', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'SUSPENDED'] &&
+        data.trialStartAt is timestamp &&
+        data.trialEndAt is timestamp &&
+        (!('approvedAt' in data) || data.approvedAt == null || data.approvedAt is timestamp) &&
+        (!('approvedBy' in data) || isOptionalStr(data.approvedBy, 200)) &&
+        (!('accessExpiresAt' in data) || data.accessExpiresAt == null || data.accessExpiresAt is timestamp) &&
+        (!('rejectionReason' in data) || isOptionalStr(data.rejectionReason, 500)) &&
+        (!('lastAutoBackupAt' in data) || data.lastAutoBackupAt == null || data.lastAutoBackupAt is timestamp) &&
+        data.lastBackupStatus in ['IDLE', 'COMPLETED', 'FAILED'] &&
+        data.autoBackupEnabled is bool &&
+        (!('totalMedicals' in data) || (data.totalMedicals is number && data.totalMedicals >= 0)) &&
+        (!('totalVisits' in data) || (data.totalVisits is number && data.totalVisits >= 0)) &&
+        (!('settings' in data) || data.settings is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMedicalStore(data, workspaceId) {
+      return data.keys().hasAll([
+          'medicalId', 'workspaceId', 'ownerUid', 'name', 'phone', 'address',
+          'state', 'district', 'city', 'lat', 'lng', 'isFavorite', 'isArchived',
+          'isDeleted', 'addedBy', 'addedByName', 'visitCount', 'source',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'medicalId', 'workspaceId', 'ownerUid', 'name', 'ownerName', 'phone',
+          'whatsapp', 'address', 'state', 'district', 'taluka', 'village', 'city', 'pincode',
+          'mapsLink', 'placeId', 'lat', 'lng', 'notes', 'isFavorite', 'isArchived',
+          'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'addedBy',
+          'addedByName', 'lastVisitAt', 'visitCount', 'source', 'businessCategory', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.medicalId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.ownerUid) &&
+        isNonEmptyStr(data.name, 180) &&
+        (!('ownerName' in data) || isOptionalStr(data.ownerName, 120)) &&
+        isNonEmptyStr(data.phone, 30) &&
+        (!('whatsapp' in data) || isOptionalStr(data.whatsapp, 30)) &&
+        isNonEmptyStr(data.address, 400) &&
+        isNonEmptyStr(data.state, 80) &&
+        isNonEmptyStr(data.district, 80) &&
+        (!('taluka' in data) || isOptionalStr(data.taluka, 100)) &&
+        (!('village' in data) || isOptionalStr(data.village, 120)) &&
+        isNonEmptyStr(data.city, 80) &&
+        (!('pincode' in data) || isOptionalStr(data.pincode, 10)) &&
+        (!('mapsLink' in data) || isOptionalStr(data.mapsLink, 600)) &&
+        (!('placeId' in data) || isOptionalStr(data.placeId, 200)) &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        (!('notes' in data) || isOptionalStr(data.notes, 2000)) &&
+        data.isFavorite is bool &&
+        data.isArchived is bool &&
+        data.isDeleted is bool &&
+        (!('deletedAt' in data) || data.deletedAt == null || data.deletedAt is timestamp) &&
+        (!('deletedBy' in data) || isOptionalStr(data.deletedBy, 128)) &&
+        (!('deletedByName' in data) || isOptionalStr(data.deletedByName, 120)) &&
+        isValidId(data.addedBy) &&
+        isNonEmptyStr(data.addedByName, 120) &&
+        (!('lastVisitAt' in data) || data.lastVisitAt == null || data.lastVisitAt is timestamp) &&
+        data.visitCount is number && data.visitCount >= 0 &&
+        data.source in ['MANUAL', 'MAPS_LINK', 'NEARBY_SEARCH', 'IMPORT'] &&
+        (!('businessCategory' in data) || data.businessCategory in ['RETAIL_MEDICAL', 'PHARMA_WHOLESALE', 'COSMETIC_WHOLESALE', 'AYURVEDIC_WHOLESALE']) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVisitLog(data, workspaceId) {
+      return data.keys().hasAll([
+          'visitId', 'workspaceId', 'medicalId', 'medicalName', 'staffUid',
+          'staffName', 'visitAt', 'notes', 'followUpStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'visitId', 'workspaceId', 'medicalId', 'medicalName', 'staffUid',
+          'staffName', 'visitAt', 'notes', 'nextFollowUpAt', 'followUpStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.visitId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.medicalId) &&
+        isNonEmptyStr(data.medicalName, 180) &&
+        isValidId(data.staffUid) &&
+        isNonEmptyStr(data.staffName, 120) &&
+        data.visitAt is timestamp &&
+        data.notes is string && data.notes.size() <= 2000 &&
+        (!('nextFollowUpAt' in data) || data.nextFollowUpAt == null || data.nextFollowUpAt is timestamp) &&
+        data.followUpStatus in ['NONE', 'PENDING', 'COMPLETED'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffMember(data, workspaceId) {
+      return data.keys().hasAll([
+          'staffUid', 'workspaceId', 'name', 'email', 'role', 'status',
+          'permissions', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'staffUid', 'workspaceId', 'name', 'email', 'phone', 'role',
+          'status', 'permissions', 'inviteId', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.staffUid) &&
+        data.workspaceId == workspaceId &&
+        isNonEmptyStr(data.name, 120) &&
+        isNonEmptyStr(data.email, 200) &&
+        (!('phone' in data) || isOptionalStr(data.phone, 30)) &&
+        data.role == 'STAFF' &&
+        data.status in ['ACTIVE', 'DISABLED'] &&
+        data.permissions is map &&
+        data.permissions.keys().hasOnly([
+          'canAddMedical', 'canEditMedical', 'canDeleteMedical',
+          'canLogVisits', 'canViewReports', 'canExportData'
+        ]) &&
+        (!('inviteId' in data) || isOptionalStr(data.inviteId, 128)) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffInvite(data) {
+      return data.keys().hasAll([
+          'inviteId', 'workspaceId', 'workspaceOwnerUid', 'businessName',
+          'email', 'name', 'permissions', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'inviteId', 'workspaceId', 'workspaceOwnerUid', 'businessName',
+          'email', 'name', 'phone', 'permissions', 'status', 'claimedByUid',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.inviteId) &&
+        isValidId(data.workspaceId) &&
+        isValidId(data.workspaceOwnerUid) &&
+        isNonEmptyStr(data.businessName, 160) &&
+        isNonEmptyStr(data.email, 200) &&
+        data.email == data.email.lower() &&
+        isNonEmptyStr(data.name, 120) &&
+        (!('phone' in data) || isOptionalStr(data.phone, 30)) &&
+        data.permissions is map &&
+        data.permissions.keys().hasOnly([
+          'canAddMedical', 'canEditMedical', 'canDeleteMedical',
+          'canLogVisits', 'canViewReports', 'canExportData'
+        ]) &&
+        data.status in ['PENDING', 'CLAIMED', 'REVOKED'] &&
+        (!('claimedByUid' in data) || isOptionalStr(data.claimedByUid, 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceBackup(data, workspaceId) {
+      return data.keys().hasAll([
+          'backupId', 'workspaceId', 'backupType', 'status', 'checksum',
+          'recordCounts', 'createdBy', 'createdByName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'backupId', 'workspaceId', 'backupType', 'status', 'checksum',
+          'recordCounts', 'payload', 'errorMessage', 'createdBy', 'createdByName', 'createdAt'
+        ]) &&
+        isValidId(data.backupId) &&
+        data.workspaceId == workspaceId &&
+        data.backupType in ['AUTO_24H', 'MANUAL', 'PRE_RESTORE_SAFETY'] &&
+        data.status in ['COMPLETED', 'FAILED'] &&
+        isNonEmptyStr(data.checksum, 128) &&
+        data.recordCounts is map &&
+        (!('payload' in data) || data.payload is map) &&
+        (!('errorMessage' in data) || isOptionalStr(data.errorMessage, 500)) &&
+        isValidId(data.createdBy) &&
+        isNonEmptyStr(data.createdByName, 120) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRecoveryHistory(data, workspaceId) {
+      return data.keys().hasAll([
+          'recoveryId', 'workspaceId', 'sourceBackupId', 'safetyBackupId',
+          'restoredBy', 'restoredByName', 'restoredMedicalsCount',
+          'restoredVisitsCount', 'restoredAt'
+        ]) &&
+        data.keys().hasOnly([
+          'recoveryId', 'workspaceId', 'sourceBackupId', 'safetyBackupId',
+          'restoredBy', 'restoredByName', 'restoredMedicalsCount',
+          'restoredVisitsCount', 'restoredAt'
+        ]) &&
+        isValidId(data.recoveryId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.sourceBackupId) &&
+        isValidId(data.safetyBackupId) &&
+        isValidId(data.restoredBy) &&
+        isNonEmptyStr(data.restoredByName, 120) &&
+        data.restoredMedicalsCount is number && data.restoredMedicalsCount >= 0 &&
+        data.restoredVisitsCount is number && data.restoredVisitsCount >= 0 &&
+        data.restoredAt is timestamp;
+    }
+
+    function isValidTransferLog(data, workspaceId) {
+      return data.keys().hasAll([
+          'logId', 'workspaceId', 'type', 'format', 'recordCount',
+          'performedBy', 'performedByName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'logId', 'workspaceId', 'type', 'format', 'recordCount',
+          'performedBy', 'performedByName', 'createdAt'
+        ]) &&
+        isValidId(data.logId) &&
+        data.workspaceId == workspaceId &&
+        data.type in ['IMPORT', 'EXPORT'] &&
+        data.format in ['JSON', 'CSV'] &&
+        data.recordCount is number && data.recordCount >= 0 &&
+        isValidId(data.performedBy) &&
+        isNonEmptyStr(data.performedByName, 120) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data, workspaceId) {
+      return data.keys().hasAll([
+          'logId', 'workspaceId', 'actorUid', 'actorName', 'actorRole', 'action', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'logId', 'workspaceId', 'actorUid', 'actorName', 'actorRole',
+          'action', 'targetName', 'createdAt'
+        ]) &&
+        isValidId(data.logId) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.actorUid) &&
+        isNonEmptyStr(data.actorName, 120) &&
+        data.actorRole in ['WORKSPACE_ADMIN', 'STAFF', 'SUPER_ADMIN'] &&
+        isNonEmptyStr(data.action, 240) &&
+        (!('targetName' in data) || isOptionalStr(data.targetName, 180)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminNotification(data) {
+      return data.keys().hasAll([
+          'notifId', 'type', 'workspaceId', 'workspaceOwnerUid',
+          'ownerEmail', 'businessName', 'message', 'isRead', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'notifId', 'type', 'workspaceId', 'workspaceOwnerUid',
+          'ownerEmail', 'businessName', 'message', 'isRead', 'createdAt'
+        ]) &&
+        isValidId(data.notifId) &&
+        data.type in ['NEW_REGISTRATION', 'TRIAL_EXPIRED', 'DATA_SHARE_REQUEST', 'BACKUP_ALERT'] &&
+        isValidId(data.workspaceId) &&
+        isValidId(data.workspaceOwnerUid) &&
+        isNonEmptyStr(data.ownerEmail, 200) &&
+        isNonEmptyStr(data.businessName, 160) &&
+        isNonEmptyStr(data.message, 400) &&
+        data.isRead is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.keys().hasAll([
+          'settingId', 'trialDurationDays', 'defaultBackupIntervalHours',
+          'appVersion', 'maintenanceMode', 'mapsDefaultRegion', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'settingId', 'trialDurationDays', 'defaultBackupIntervalHours',
+          'appVersion', 'maintenanceMode', 'mapsDefaultRegion',
+          'announcementBanner', 'updatedBy', 'updatedAt'
+        ]) &&
+        isValidId(data.settingId) &&
+        data.trialDurationDays is number && data.trialDurationDays >= 1 && data.trialDurationDays <= 90 &&
+        data.defaultBackupIntervalHours is number && data.defaultBackupIntervalHours >= 1 && data.defaultBackupIntervalHours <= 168 &&
+        isNonEmptyStr(data.appVersion, 32) &&
+        data.maintenanceMode is bool &&
+        isNonEmptyStr(data.mapsDefaultRegion, 10) &&
+        (!('announcementBanner' in data) || isOptionalStr(data.announcementBanner, 400)) &&
+        (!('updatedBy' in data) || isOptionalStr(data.updatedBy, 200)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDataSharingRequest(data) {
+      return data.keys().hasAll([
+          'requestId', 'fromWorkspaceId', 'fromOwnerUid', 'fromOwnerEmail',
+          'toOwnerEmail', 'status', 'recordCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'requestId', 'fromWorkspaceId', 'fromOwnerUid', 'fromOwnerEmail',
+          'toOwnerEmail', 'toWorkspaceId', 'status', 'recordCount',
+          'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.requestId) &&
+        isValidId(data.fromWorkspaceId) &&
+        isValidId(data.fromOwnerUid) &&
+        isNonEmptyStr(data.fromOwnerEmail, 200) &&
+        isNonEmptyStr(data.toOwnerEmail, 200) &&
+        data.toOwnerEmail == data.toOwnerEmail.lower() &&
+        (!('toWorkspaceId' in data) || isOptionalStr(data.toWorkspaceId, 128)) &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED', 'COMPLETED'] &&
+        data.recordCount is number && data.recordCount >= 0 &&
+        (!('notes' in data) || isOptionalStr(data.notes, 400)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 4. Collection Rules
+
+    // Health check document for testConnection()
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // User Profiles
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isVerified() && isValidId(uid) && request.auth.uid == uid &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().role == 'WORKSPACE_ADMIN' && incoming().workspaceId == 'ws_' + request.auth.uid) ||
+          (incoming().role == 'SUPER_ADMIN' && request.auth.token.email.lower() == 'avmstore4848@gmail.com') ||
+          (incoming().role == 'STAFF' && incoming().staffId == request.auth.uid &&
+            existsAfter(/databases/$(database)/documents/workspaces/$(incoming().workspaceId)/staff/$(request.auth.uid)))
+        );
+      allow update: if isVerified() && isValidId(uid) && isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (request.auth.uid == uid &&
+            incoming().role == existing().role &&
+            incoming().workspaceId == existing().workspaceId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'updatedAt'])) ||
+          isSuperAdmin()
+        );
+      allow delete: if isSuperAdmin() && isValidId(uid);
+    }
+
+    // Super Admins Registry
+    match /super_admins/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create, update: if isSuperAdmin() && isValidId(uid) && isValidSuperAdmin(incoming());
+      allow delete: if isSuperAdmin() && isValidId(uid);
+    }
+
+    // Workspaces (Tenant Root)
+    match /workspaces/{workspaceId} {
+      allow get: if isVerified() && isValidId(workspaceId) && (
+        isSuperAdmin() ||
+        existing().ownerUid == request.auth.uid ||
+        isActiveStaff(workspaceId)
+      );
+      allow list: if isSuperAdmin() || (isVerified() && resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isVerified() && isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        workspaceId == 'ws_' + request.auth.uid &&
+        incoming().workspaceId == workspaceId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().ownerEmail.lower() == request.auth.token.email.lower() &&
+        incoming().trialStartAt == request.time &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isSuperAdmin() && incoming().accountStatus in ['APPROVED', 'TRIAL']) ||
+          (incoming().accountStatus == 'TRIAL' &&
+            incoming().trialEndAt >= request.time + duration.value(6, 'd') &&
+            incoming().trialEndAt <= request.time + duration.value(7, 'd') + duration.value(1, 'h') &&
+            (!('approvedAt' in incoming()) || incoming().approvedAt == null) &&
+            (!('approvedBy' in incoming()) || incoming().approvedBy == null) &&
+            (!('accessExpiresAt' in incoming()) || incoming().accessExpiresAt == null))
+        );
+
+      allow update: if isVerified() && isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().trialStartAt == existing().trialStartAt &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Tier 1: Super Admin control (approve, reject, suspend, extend trial, reactivate)
+          isSuperAdmin() ||
+          // Tier 2: Workspace Owner updating operational settings/counts/backup status ONLY
+          (existing().ownerUid == request.auth.uid &&
+            incoming().accountStatus == existing().accountStatus &&
+            incoming().trialEndAt == existing().trialEndAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'businessName', 'ownerName', 'settings', 'lastAutoBackupAt',
+              'lastBackupStatus', 'autoBackupEnabled', 'totalMedicals',
+              'totalVisits', 'updatedAt'
+            ])) ||
+          // Tier 3: System transition from expired TRIAL -> PENDING_APPROVAL by owner
+          (existing().ownerUid == request.auth.uid &&
+            existing().accountStatus == 'TRIAL' &&
+            request.time > existing().trialEndAt &&
+            incoming().accountStatus == 'PENDING_APPROVAL' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'updatedAt']))
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(workspaceId);
+
+      // Subcollection: Medical Stores (Strictly Tenant Isolated)
+      match /medicals/{medicalId} {
+        allow get: if isValidId(workspaceId) && isValidId(medicalId) &&
+          isWorkspaceMember(workspaceId) && isWorkspaceAccessible(workspaceId);
+        allow list: if isVerified() &&
+          resource.data.workspaceId == workspaceId &&
+          isWorkspaceMember(workspaceId) &&
+          isWorkspaceAccessible(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(medicalId) &&
+          isWorkspaceMember(workspaceId) && isWorkspaceAccessible(workspaceId) &&
+          staffHasPerm(workspaceId, 'canAddMedical') &&
+          isValidMedicalStore(incoming(), workspaceId) &&
+          incoming().medicalId == medicalId &&
+          incoming().ownerUid == getWorkspace(workspaceId).data.ownerUid &&
+          incoming().addedBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(medicalId) &&
+          isWorkspaceMember(workspaceId) && isWorkspaceAccessible(workspaceId) &&
+          isValidMedicalStore(incoming(), workspaceId) &&
+          incoming().medicalId == existing().medicalId &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().addedBy == existing().addedBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isWorkspaceOwner(workspaceId) ||
+            (staffHasPerm(workspaceId, 'canEditMedical') &&
+              incoming().isDeleted == existing().isDeleted &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'ownerName', 'phone', 'whatsapp', 'address', 'state',
+                'district', 'taluka', 'village', 'city', 'pincode', 'mapsLink', 'placeId', 'lat',
+                'lng', 'notes', 'isFavorite', 'isArchived', 'businessCategory', 'lastVisitAt',
+                'visitCount', 'updatedAt'
+              ])) ||
+            (staffHasPerm(workspaceId, 'canDeleteMedical') &&
+              incoming().isDeleted == true &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'isDeleted', 'deletedAt', 'deletedBy', 'deletedByName', 'updatedAt'
+              ])) ||
+            (staffHasPerm(workspaceId, 'canLogVisits') &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'lastVisitAt', 'visitCount', 'updatedAt'
+              ]))
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(medicalId) &&
+          isWorkspaceOwner(workspaceId) && isWorkspaceAccessible(workspaceId) &&
+          existing().isDeleted == true;
+      }
+
+      // Subcollection: Visits
+      match /visits/{visitId} {
+        allow get: if isValidId(workspaceId) && isValidId(visitId) &&
+          isWorkspaceMember(workspaceId) && isWorkspaceAccessible(workspaceId);
+        allow list: if isVerified() &&
+          resource.data.workspaceId == workspaceId &&
+          isWorkspaceMember(workspaceId) &&
+          isWorkspaceAccessible(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(visitId) &&
+          isWorkspaceMember(workspaceId) && isWorkspaceAccessible(workspaceId) &&
+          staffHasPerm(workspaceId, 'canLogVisits') &&
+          isValidVisitLog(incoming(), workspaceId) &&
+          incoming().visitId == visitId &&
+          incoming().staffUid == request.auth.uid &&
+          exists(/databases/$(database)/documents/workspaces/$(workspaceId)/medicals/$(incoming().medicalId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(visitId) &&
+          isWorkspaceMember(workspaceId) && isWorkspaceAccessible(workspaceId) &&
+          isValidVisitLog(incoming(), workspaceId) &&
+          incoming().visitId == existing().visitId &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().medicalId == existing().medicalId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isWorkspaceOwner(workspaceId) ||
+            (existing().staffUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'notes', 'nextFollowUpAt', 'followUpStatus', 'updatedAt'
+              ]))
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(visitId) &&
+          isWorkspaceOwner(workspaceId) && isWorkspaceAccessible(workspaceId);
+      }
+
+      // Subcollection: Staff
+      match /staff/{staffUid} {
+        allow get: if isValidId(workspaceId) && isValidId(staffUid) && (
+          isWorkspaceOwner(workspaceId) ||
+          (isVerified() && request.auth.uid == staffUid)
+        );
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(staffUid) &&
+          isValidStaffMember(incoming(), workspaceId) &&
+          incoming().staffUid == staffUid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            (isWorkspaceOwner(workspaceId) && isWorkspaceAccessible(workspaceId)) ||
+            (isVerified() && request.auth.uid == staffUid &&
+              'inviteId' in incoming() && incoming().inviteId is string &&
+              exists(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)) &&
+              get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.workspaceId == workspaceId &&
+              get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.email.lower() == request.auth.token.email.lower() &&
+              get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.status == 'PENDING' &&
+              incoming().email.lower() == request.auth.token.email.lower() &&
+              incoming().status == 'ACTIVE')
+          );
+        allow update: if isValidId(workspaceId) && isValidId(staffUid) &&
+          isWorkspaceOwner(workspaceId) && isWorkspaceAccessible(workspaceId) &&
+          isValidStaffMember(incoming(), workspaceId) &&
+          incoming().staffUid == existing().staffUid &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'phone', 'status', 'permissions', 'updatedAt'
+          ]);
+        allow delete: if isValidId(workspaceId) && isValidId(staffUid) &&
+          isWorkspaceOwner(workspaceId);
+      }
+
+      // Subcollection: Backups
+      match /backups/{backupId} {
+        allow get: if isValidId(workspaceId) && isValidId(backupId) && isWorkspaceOwner(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(backupId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidWorkspaceBackup(incoming(), workspaceId) &&
+          incoming().backupId == backupId &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Subcollection: Recovery History
+      match /recovery_history/{recoveryId} {
+        allow get: if isValidId(workspaceId) && isValidId(recoveryId) && isWorkspaceOwner(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(recoveryId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidRecoveryHistory(incoming(), workspaceId) &&
+          incoming().recoveryId == recoveryId &&
+          incoming().restoredBy == request.auth.uid &&
+          incoming().restoredAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Subcollection: Import & Export Transfer Logs
+      match /transfer_logs/{logId} {
+        allow get: if isValidId(workspaceId) && isValidId(logId) && isWorkspaceOwner(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(logId) &&
+          isWorkspaceMember(workspaceId) && isWorkspaceAccessible(workspaceId) &&
+          isValidTransferLog(incoming(), workspaceId) &&
+          incoming().logId == logId &&
+          incoming().performedBy == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Subcollection: Activity Logs
+      match /activity_logs/{logId} {
+        allow get: if isValidId(workspaceId) && isValidId(logId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(logId) &&
+          isWorkspaceMember(workspaceId) && isWorkspaceAccessible(workspaceId) &&
+          isValidActivityLog(incoming(), workspaceId) &&
+          incoming().logId == logId &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    // Staff Invites
+    match /staff_invites/{inviteId} {
+      allow get: if isVerified() && isValidId(inviteId) && (
+        existing().workspaceOwnerUid == request.auth.uid ||
+        existing().email.lower() == request.auth.token.email.lower()
+      );
+      allow list: if isVerified() && (
+        resource.data.workspaceOwnerUid == request.auth.uid ||
+        resource.data.email == request.auth.token.email.lower()
+      );
+      allow create: if isVerified() && isValidId(inviteId) &&
+        isValidStaffInvite(incoming()) &&
+        incoming().inviteId == inviteId &&
+        incoming().workspaceOwnerUid == request.auth.uid &&
+        isWorkspaceOwner(incoming().workspaceId) &&
+        isWorkspaceAccessible(incoming().workspaceId) &&
+        incoming().status == 'PENDING' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(inviteId) &&
+        isValidStaffInvite(incoming()) &&
+        incoming().inviteId == existing().inviteId &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().workspaceOwnerUid == existing().workspaceOwnerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (existing().workspaceOwnerUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'permissions', 'name', 'phone', 'updatedAt'])) ||
+          (existing().email.lower() == request.auth.token.email.lower() &&
+            existing().status == 'PENDING' &&
+            incoming().status == 'CLAIMED' &&
+            incoming().claimedByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(inviteId) && existing().workspaceOwnerUid == request.auth.uid;
+    }
+
+    // Admin Notifications
+    match /admin_notifications/{notifId} {
+      allow get, list: if isSuperAdmin();
+      allow create: if isVerified() && isValidId(notifId) &&
+        isValidAdminNotification(incoming()) &&
+        incoming().notifId == notifId &&
+        incoming().workspaceOwnerUid == request.auth.uid &&
+        incoming().isRead == false &&
+        incoming().createdAt == request.time;
+      allow update: if isSuperAdmin() && isValidId(notifId) &&
+        isValidAdminNotification(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isSuperAdmin() && isValidId(notifId);
+    }
+
+    // Platform Settings
+    match /platform_settings/{settingId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSuperAdmin() && isValidId(settingId) &&
+        isValidPlatformSettings(incoming()) &&
+        incoming().settingId == settingId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(settingId);
+    }
+
+    // Data Sharing Requests
+    match /data_sharing_requests/{requestId} {
+      allow get: if isVerified() && isValidId(requestId) && (
+        isSuperAdmin() ||
+        existing().fromOwnerUid == request.auth.uid ||
+        existing().toOwnerEmail.lower() == request.auth.token.email.lower()
+      );
+      allow list: if isSuperAdmin() || (
+        isVerified() && (
+          resource.data.fromOwnerUid == request.auth.uid ||
+          resource.data.toOwnerEmail == request.auth.token.email.lower()
+        )
+      );
+      allow create: if isVerified() && isValidId(requestId) &&
+        isValidDataSharingRequest(incoming()) &&
+        incoming().requestId == requestId &&
+        incoming().fromOwnerUid == request.auth.uid &&
+        isWorkspaceOwner(incoming().fromWorkspaceId) &&
+        incoming().status == 'PENDING' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(requestId) &&
+        isValidDataSharingRequest(incoming()) &&
+        incoming().requestId == existing().requestId &&
+        incoming().fromWorkspaceId == existing().fromWorkspaceId &&
+        incoming().fromOwnerUid == existing().fromOwnerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isSuperAdmin() ||
+          (existing().toOwnerEmail.lower() == request.auth.token.email.lower() &&
+            existing().status == 'APPROVED' &&
+            incoming().status == 'COMPLETED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'toWorkspaceId', 'updatedAt']))
+        );
+      allow delete: if isSuperAdmin() && isValidId(requestId);
+    }
+  }
+}

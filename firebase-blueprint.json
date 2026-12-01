@@ -1,0 +1,340 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile linking UID to workspace and role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "WORKSPACE_ADMIN", "STAFF"] },
+        "workspaceId": { "type": "string", "maxLength": 128 },
+        "staffId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "workspaceId", "createdAt", "updatedAt"]
+    },
+    "SuperAdmin": {
+      "title": "SuperAdmin",
+      "description": "Platform owner / super admin authorization record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Isolated tenant workspace with trial and approval lifecycle.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "accountStatus": { "type": "string", "enum": ["TRIAL", "PENDING_APPROVAL", "APPROVED", "REJECTED", "SUSPENDED"] },
+        "trialStartAt": { "type": "string", "format": "date-time" },
+        "trialEndAt": { "type": "string", "format": "date-time" },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "approvedBy": { "type": "string", "maxLength": 200 },
+        "accessExpiresAt": { "type": "string", "format": "date-time" },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "lastAutoBackupAt": { "type": "string", "format": "date-time" },
+        "lastBackupStatus": { "type": "string", "enum": ["IDLE", "COMPLETED", "FAILED"] },
+        "autoBackupEnabled": { "type": "boolean" },
+        "totalMedicals": { "type": "number" },
+        "totalVisits": { "type": "number" },
+        "settings": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "ownerUid", "ownerEmail", "ownerName", "businessName", "accountStatus", "trialStartAt", "trialEndAt", "autoBackupEnabled", "lastBackupStatus", "createdAt", "updatedAt"]
+    },
+    "MedicalStore": {
+      "title": "MedicalStore",
+      "description": "Private medical store record scoped strictly to a workspace.",
+      "type": "object",
+      "properties": {
+        "medicalId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 30 },
+        "whatsapp": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "minLength": 4, "maxLength": 400 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "taluka": { "type": "string", "maxLength": 100 },
+        "village": { "type": "string", "maxLength": 120 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "pincode": { "type": "string", "maxLength": 10 },
+        "mapsLink": { "type": "string", "maxLength": 600 },
+        "placeId": { "type": "string", "maxLength": 200 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "isFavorite": { "type": "boolean" },
+        "isArchived": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "deletedByName": { "type": "string", "maxLength": 120 },
+        "addedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "addedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "lastVisitAt": { "type": "string", "format": "date-time" },
+        "visitCount": { "type": "number" },
+        "source": { "type": "string", "enum": ["MANUAL", "MAPS_LINK", "NEARBY_SEARCH", "IMPORT"] },
+        "businessCategory": { "type": "string", "enum": ["RETAIL_MEDICAL", "PHARMA_WHOLESALE", "COSMETIC_WHOLESALE", "AYURVEDIC_WHOLESALE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["medicalId", "workspaceId", "ownerUid", "name", "phone", "address", "state", "district", "city", "lat", "lng", "isFavorite", "isArchived", "isDeleted", "addedBy", "addedByName", "visitCount", "source", "createdAt", "updatedAt"]
+    },
+    "VisitLog": {
+      "title": "VisitLog",
+      "description": "Visit and follow-up record for a medical store.",
+      "type": "object",
+      "properties": {
+        "visitId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "medicalId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "medicalName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "staffUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "visitAt": { "type": "string", "format": "date-time" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "nextFollowUpAt": { "type": "string", "format": "date-time" },
+        "followUpStatus": { "type": "string", "enum": ["NONE", "PENDING", "COMPLETED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["visitId", "workspaceId", "medicalId", "medicalName", "staffUid", "staffName", "visitAt", "notes", "followUpStatus", "createdAt", "updatedAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Staff user belonging strictly to one workspace.",
+      "type": "object",
+      "properties": {
+        "staffUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "role": { "type": "string", "enum": ["STAFF"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "DISABLED"] },
+        "permissions": { "type": "object" },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffUid", "workspaceId", "name", "email", "role", "status", "permissions", "createdBy", "createdAt", "updatedAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Workspace staff invitation awaiting acceptance by matching verified email.",
+      "type": "object",
+      "properties": {
+        "inviteId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessName": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "permissions": { "type": "object" },
+        "status": { "type": "string", "enum": ["PENDING", "CLAIMED", "REVOKED"] },
+        "claimedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviteId", "workspaceId", "workspaceOwnerUid", "businessName", "email", "name", "permissions", "status", "createdAt", "updatedAt"]
+    },
+    "WorkspaceBackup": {
+      "title": "WorkspaceBackup",
+      "description": "Isolated workspace backup snapshot with integrity checksum.",
+      "type": "object",
+      "properties": {
+        "backupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "backupType": { "type": "string", "enum": ["AUTO_24H", "MANUAL", "PRE_RESTORE_SAFETY"] },
+        "status": { "type": "string", "enum": ["COMPLETED", "FAILED"] },
+        "checksum": { "type": "string", "maxLength": 128 },
+        "recordCounts": { "type": "object" },
+        "payload": { "type": "object" },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["backupId", "workspaceId", "backupType", "status", "checksum", "recordCounts", "createdBy", "createdByName", "createdAt"]
+    },
+    "RecoveryHistory": {
+      "title": "RecoveryHistory",
+      "description": "Audit log of workspace backup restore operations.",
+      "type": "object",
+      "properties": {
+        "recoveryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sourceBackupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "safetyBackupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "restoredBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "restoredByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "restoredMedicalsCount": { "type": "number" },
+        "restoredVisitsCount": { "type": "number" },
+        "restoredAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recoveryId", "workspaceId", "sourceBackupId", "safetyBackupId", "restoredBy", "restoredByName", "restoredMedicalsCount", "restoredVisitsCount", "restoredAt"]
+    },
+    "TransferLog": {
+      "title": "TransferLog",
+      "description": "Import and export history isolated per workspace.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["IMPORT", "EXPORT"] },
+        "format": { "type": "string", "enum": ["JSON", "CSV"] },
+        "recordCount": { "type": "number" },
+        "performedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "performedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "workspaceId", "type", "format", "recordCount", "performedBy", "performedByName", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Workspace activity log for medicals, visits, and staff actions.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["WORKSPACE_ADMIN", "STAFF", "SUPER_ADMIN"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "targetName": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "workspaceId", "actorUid", "actorName", "actorRole", "action", "createdAt"]
+    },
+    "AdminNotification": {
+      "title": "AdminNotification",
+      "description": "Platform owner notifications for new registrations and expired trials.",
+      "type": "object",
+      "properties": {
+        "notifId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["NEW_REGISTRATION", "TRIAL_EXPIRED", "DATA_SHARE_REQUEST", "BACKUP_ALERT"] },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspaceOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "businessName": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notifId", "type", "workspaceId", "workspaceOwnerUid", "ownerEmail", "businessName", "message", "isRead", "createdAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Application-wide settings controlled by the Platform Owner.",
+      "type": "object",
+      "properties": {
+        "settingId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "trialDurationDays": { "type": "number" },
+        "defaultBackupIntervalHours": { "type": "number" },
+        "appVersion": { "type": "string", "maxLength": 32 },
+        "maintenanceMode": { "type": "boolean" },
+        "mapsDefaultRegion": { "type": "string", "maxLength": 10 },
+        "announcementBanner": { "type": "string", "maxLength": 400 },
+        "updatedBy": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["settingId", "trialDurationDays", "defaultBackupIntervalHours", "appVersion", "maintenanceMode", "mapsDefaultRegion", "updatedAt"]
+    },
+    "DataSharingRequest": {
+      "title": "DataSharingRequest",
+      "description": "Explicit user-authorized data transfer request between two workspaces.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fromWorkspaceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fromOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fromOwnerEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "toOwnerEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "toWorkspaceId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "COMPLETED"] },
+        "recordCount": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestId", "fromWorkspaceId", "fromOwnerUid", "fromOwnerEmail", "toOwnerEmail", "status", "recordCount", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User account profiles isolated by UID."
+    },
+    "/super_admins/{uid}": {
+      "schema": { "$ref": "#/entities/SuperAdmin" },
+      "description": "Platform owner / super admin registry."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Tenant workspace documents with trial and approval state."
+    },
+    "/workspaces/{workspaceId}/medicals/{medicalId}": {
+      "schema": { "$ref": "#/entities/MedicalStore" },
+      "description": "Tenant-isolated medical store directory records."
+    },
+    "/workspaces/{workspaceId}/visits/{visitId}": {
+      "schema": { "$ref": "#/entities/VisitLog" },
+      "description": "Tenant-isolated visit history and follow-ups."
+    },
+    "/workspaces/{workspaceId}/staff/{staffUid}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Tenant-isolated staff accounts and granular permissions."
+    },
+    "/workspaces/{workspaceId}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/WorkspaceBackup" },
+      "description": "Tenant-isolated automatic and manual cloud backups."
+    },
+    "/workspaces/{workspaceId}/recovery_history/{recoveryId}": {
+      "schema": { "$ref": "#/entities/RecoveryHistory" },
+      "description": "Tenant-isolated restore audit logs."
+    },
+    "/workspaces/{workspaceId}/transfer_logs/{logId}": {
+      "schema": { "$ref": "#/entities/TransferLog" },
+      "description": "Tenant-isolated import and export history."
+    },
+    "/workspaces/{workspaceId}/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Tenant-isolated staff and admin activity stream."
+    },
+    "/staff_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Staff invitation records scoped to invited email and workspace owner."
+    },
+    "/admin_notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/AdminNotification" },
+      "description": "Platform owner notifications for registrations and expired trials."
+    },
+    "/platform_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Global application settings controlled by Super Admin."
+    },
+    "/data_sharing_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/DataSharingRequest" },
+      "description": "Explicit cross-workspace data sharing requests approved by Super Admin."
+    }
+  }
+}
