@@ -18,6 +18,7 @@ export type BusinessCategory =
 export type AppView =
   | 'dashboard'
   | 'my-map'
+  | 'district-map'
   | 'live-map'
   | 'nearby'
   | 'directory'

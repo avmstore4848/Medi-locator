@@ -9,6 +9,7 @@ import {
   DatabaseBackup,
   FolderTree,
   Globe,
+  Layers,
   LayoutDashboard,
   LogOut,
   Map as MapIcon,
@@ -50,6 +51,7 @@ import { MedicalProfileModal } from './components/MedicalProfileModal';
 import { SopContent } from './components/SopContent';
 import { MyWorkingMapView } from './components/MyWorkingMapView';
 import { WholesaleAgenciesView } from './components/WholesaleAgenciesView';
+import { DistrictTerritoryMapView } from './components/DistrictTerritoryMapView';
 import { APP_VERSION } from './lib/version';
 import { FIRESTORE_PRICING_URL, FIRESTORE_UPGRADE_URL } from './lib/firebase';
 
@@ -107,6 +109,7 @@ const AppShell: React.FC<{
       visible: true,
       badge: activeMedicals.length,
     },
+    { id: 'district-map', label: t('navDistrictMap'), icon: <Layers className="w-4 h-4" />, visible: true },
     { id: 'live-map', label: t('navLiveMap'), icon: <MapIcon className="w-4 h-4" />, visible: true },
     { id: 'nearby', label: t('navNearby'), icon: <Compass className="w-4 h-4" />, visible: true },
     { id: 'directory', label: t('navDirectory'), icon: <Building2 className="w-4 h-4" />, visible: true },
@@ -399,6 +402,12 @@ const AppShell: React.FC<{
                 onSelectMedical={(med) => setSelectedMedicalId(med.medicalId)}
                 onOpenAddMedical={() => openAddModal()}
                 onNavigate={handleNavClick}
+              />
+            )}
+            {currentView === 'district-map' && (
+              <DistrictTerritoryMapView
+                onSelectMedical={(med) => setSelectedMedicalId(med.medicalId)}
+                onOpenAddMedical={(prefill) => openAddModal(prefill)}
               />
             )}
             {currentView === 'live-map' && (

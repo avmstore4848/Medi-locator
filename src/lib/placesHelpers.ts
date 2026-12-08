@@ -148,25 +148,26 @@ async function executePlacesWithRetry<T>(
 }
 
 const WHOLESALE_CORE_RE =
-  /\b(wholesal(?:e|er|ers)?|whole\s*sale|distribut(?:or|ors|ion)|stockist|stockists|super\s*stockist|c\s*&\s*f|cnf|carrying\s*(?:and|&)\s*forwarding|depot|agency|agencies|pharma\s*house|medical\s*agency|pharma\s*agency|surgical\s*supplier|healthcare\s*supplier|drug\s*distributor)\b/i;
+  /\b(wholesal(?:e|er|ers|ler)|whole\s*sale|distribut(?:or|ors|ion)|stockist|stockists|super\s*stockist|c\s*&\s*f|cnf|carrying\s*(?:and|&)\s*forwarding|depot|agency|agencies|pharma\s*house|medical\s*(?:agency|agencies|sales|suppl(?:y|iers)|distribut(?:or|ion)|traders|house)|pharma\s*agency|surgical\s*supplier|healthcare\s*supplier|drug\s*distributor|cosmetic\s*(?:distributor|wholesale|hub|house|suppl(?:y|iers))|beauty\s*suppl(?:y|iers)|ayurvedic\s*(?:distributor|agency|wholesale|depot))\b/i;
 
 const WHOLESALE_BUSINESS_SUFFIX_RE =
-  /\b(traders|trading|marketing|enterprises|associates|corporation|pharmaceuticals|medisales|medi\s*sales|drug\s*house|pharma\s*links?|exports|lifesciences|biotech|formulations|remedies|laboratories|labs)\b/i;
+  /\b(traders|trading|marketing|enterprises|associates|corporation|pharmaceuticals|medisales|medi\s*sales|drug\s*house|pharma\s*links?|exports|lifesciences|biotech|formulations|remedies|laboratories|labs|suppliers?|dealers?|solutions|hub)\b/i;
 
+// Require explicit retail suffix after "medical" so "Shreeji Medical Agencies/Suppliers" is NOT falsely treated as retail!
 const RETAIL_PHARMACY_RE =
-  /\b(medical\s*(?:store|shop|hall|mart|center|centre|corner|point|care|home|emporium)?|chemist|druggist|pharmacy|pharmacies|medicos|apothecary|aushadhi|aushadhalaya|jan\s*aushadhi|dava\s*bazar|medplus|apollo\s*pharmacy|wellness\s*forever|hospital\s*pharmacy|medicals)\b/i;
+  /\b(medical\s+(?:store|stores|shop|shops|hall|mart|center|centre|corner|point|care|home|emporium)|chemist(?:s)?|druggist(?:s)?|pharmacy|pharmacies|medicos|apothecary|aushadhi|aushadhalaya|jan\s*aushadhi|dava\s*bazar|medplus|apollo\s*pharmacy|wellness\s*forever|hospital\s*pharmacy|medicals)\b/i;
 
 const COSMETIC_CORE_RE =
-  /\b(cosmetic|cosmetics|beauty|skincare|skin\s*care|makeup|make\s*up|perfum(?:e|ery)|fragrance|toiletr(?:y|ies)|personal\s*care|hair\s*care|cosmo|lotions?|creams?|shampoo)\b/i;
+  /\b(cosmetic|cosmetics|beauty|skincare|skin\s*care|makeup|make\s*up|perfum(?:e|ery)|fragrance|toiletr(?:y|ies)|personal\s*care|hair\s*care|cosmo|lotions?|creams?|shampoo|novelties|parlour\s*suppl(?:y|ies)|salon\s*suppl(?:y|ies)|grooming)\b/i;
 
 const COSMETIC_RETAIL_SALON_RE =
   /\b(salon|saloon|parlour|parlor|spa|bridal|mehendi|tattoo|hair\s*cut|unisex\s*studio|beauty\s*clinic|academy|makeover)\b/i;
 
 const AYURVEDIC_CORE_RE =
-  /\b(ayurved(?:a|ic|ik)?|herbal|herbals|patanjali|baidyanath|dabur|zandu|kottakkal|himalaya|charak|unani|siddha|desi\s*dava|jadibuti|churn(?:a|am)|vaidya|rasayan|panchagavya|natural\s*remed)\b/i;
+  /\b(ayurved(?:a|ic|ik)?|herbal|herbals|patanjali|baidyanath|dabur|zandu|kottakkal|himalaya|charak|unani|siddha|desi\s*dava|jadibuti|churn(?:a|am)|vaidya|rasayan|panchagavya|natural\s*remed|ayush|swadeshi|arogyadham|arogya\s*kendra)\b/i;
 
 const PHARMA_CORE_RE =
-  /\b(pharma|pharmaceutical(?:s)?|medisales|medi\s*sales|drug|medicine|surgical|surgicals|healthcare|biotech|formulation|remedies|lifesciences)\b/i;
+  /\b(pharma|pharmaceutical(?:s)?|medisales|medi\s*sales|drug|medicine|medicines|surgical|surgicals|healthcare|biotech|formulation|remedies|lifesciences|medical\s*(?:agency|agencies|sales|suppl|distribut|traders|house))\b/i;
 
 export function isWholesaleDistributorPlace(info: {
   name: string;
@@ -176,17 +177,23 @@ export function isWholesaleDistributorPlace(info: {
   const name = info.name || '';
   const primary = (info.primaryType || '').toLowerCase();
   const types = (info.types || []).map((t) => t.toLowerCase());
+  const isTaggedRetailPharmacy =
+    primary === 'pharmacy' ||
+    primary === 'drugstore' ||
+    types.includes('pharmacy') ||
+    types.includes('drugstore');
 
   if (WHOLESALE_CORE_RE.test(name)) {
     return true;
   }
-  if (primary === 'wholesaler' || types.includes('wholesaler')) {
+  if ((primary === 'wholesaler' || types.includes('wholesaler')) && !isTaggedRetailPharmacy) {
     return true;
   }
+  // Protect Indian retail medicals named "Apollo Remedies" or "Care Pharmacy Enterprises"
   if (
     WHOLESALE_BUSINESS_SUFFIX_RE.test(name) &&
-    primary !== 'pharmacy' &&
-    primary !== 'drugstore'
+    !isTaggedRetailPharmacy &&
+    !RETAIL_PHARMACY_RE.test(name)
   ) {
     return true;
   }
@@ -213,17 +220,17 @@ export function isVerifiedWholesaleAgency(info: {
 
   if (WHOLESALE_CORE_RE.test(name)) return true;
   if (primary === 'wholesaler' || types.includes('wholesaler')) return true;
-  if (WHOLESALE_BUSINESS_SUFFIX_RE.test(name)) return true;
 
   if (
-    primary === 'pharmacy' ||
-    primary === 'drugstore' ||
-    RETAIL_PHARMACY_RE.test(name)
+    (primary === 'pharmacy' || primary === 'drugstore' || RETAIL_PHARMACY_RE.test(name)) &&
+    !WHOLESALE_BUSINESS_SUFFIX_RE.test(name)
   ) {
     return false;
   }
 
-  return /\b(pharma|cosmetic|cosmetics|ayurved|herbal|surgical|healthcare|wellness)\b/i.test(name);
+  if (WHOLESALE_BUSINESS_SUFFIX_RE.test(name)) return true;
+
+  return /\b(pharma|cosmetic|cosmetics|beauty|ayurved|herbal|surgical|healthcare|wellness)\b/i.test(name);
 }
 
 export function classifyWholesaleCategory(
@@ -388,6 +395,44 @@ export async function resolveIndianAreaZeroQuota(
   return null;
 }
 
+export async function reverseGeocodeIndiaZeroQuota(
+  lat: number,
+  lng: number,
+  idToken?: string
+): Promise<{
+  label: string;
+  city?: string;
+  district?: string;
+  state?: string;
+  pincode?: string;
+} | null> {
+  if (!idToken || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  try {
+    const resp = await fetch(
+      `/api/geo/reverse?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`,
+      { headers: { Authorization: `Bearer ${idToken}` } }
+    );
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      label?: string;
+      city?: string;
+      district?: string;
+      state?: string;
+      pincode?: string;
+    };
+    if (!data?.label) return null;
+    return {
+      label: data.label,
+      city: data.city,
+      district: data.district,
+      state: data.state,
+      pincode: data.pincode,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function matchIndianStateName(rawState: string): string {
   if (!rawState) return '';
   const cleaned = rawState.trim().toLowerCase();
@@ -459,13 +504,11 @@ export function districtsMatch(a: string, b: string): boolean {
 }
 
 export function parseAddressComponents(
-  components?: google.maps.places.AddressComponent[] | null
+  components?: google.maps.places.AddressComponent[] | null,
+  formattedAddress?: string
 ): { state: string; district: string; city: string; pincode: string } {
-  if (!components || components.length === 0) {
-    return { state: '', district: '', city: '', pincode: '' };
-  }
   const getByType = (type: string) =>
-    components.find((c) => c.types?.includes(type))?.longText || '';
+    components?.find((c) => c.types?.includes(type))?.longText || '';
 
   const rawState = getByType('administrative_area_level_1');
   const matchedState = matchIndianStateName(rawState);
@@ -481,7 +524,12 @@ export function parseAddressComponents(
     getByType('sublocality_level_1') ||
     district ||
     '';
-  const pincode = getByType('postal_code');
+
+  let pincode = getByType('postal_code').trim();
+  if (!/^\d{6}$/.test(pincode) && formattedAddress) {
+    const pinFromAddr = formattedAddress.match(/\b([1-9]\d{5})\b/);
+    if (pinFromAddr) pincode = pinFromAddr[1];
+  }
 
   return {
     state: matchedState,
@@ -509,7 +557,7 @@ export function mapPlaceToDiscoveredPharmacy(
     placeCategoryMetaCache.set(placeId, { primaryType, types });
   }
 
-  const parsed = parseAddressComponents(place.addressComponents);
+  const parsed = parseAddressComponents(place.addressComponents, place.formattedAddress || undefined);
   const distanceKm = origin ? calculateDistanceKm(origin.lat, origin.lng, lat, lng) : undefined;
 
   return {
@@ -784,9 +832,10 @@ async function runAdaptiveNearbyGrid(
     query: string;
     center: { lat: number; lng: number };
     radiusMeters: number;
+    depth?: number;
   };
 
-  const maxTotalCalls = opts.maxTotalCalls ?? 3;
+  const maxTotalCalls = opts.maxTotalCalls ?? 5;
   const minSubRadius = opts.minSubdivideRadiusMeters ?? 500;
   const maxDepth = opts.maxDepth ?? 1;
 
@@ -802,6 +851,7 @@ async function runAdaptiveNearbyGrid(
       query: t.query,
       center: t.center,
       radiusMeters: Math.min(50000, Math.max(500, Math.round(t.radiusMeters))),
+      depth: 0,
     })),
   ];
 
@@ -826,7 +876,7 @@ async function runAdaptiveNearbyGrid(
     callsMade += 1;
 
     let mapped: DiscoveredPharmacy[] = [];
-    let children: NearbyTask[] = [];
+    let children: Array<NearbyTask | TextTask> = [];
 
     try {
       if (task.kind === 'NEARBY') {
@@ -838,7 +888,7 @@ async function runAdaptiveNearbyGrid(
                 center: task.center,
                 radius: task.radiusMeters,
               },
-              includedPrimaryTypes: ['pharmacy', 'drugstore'],
+              includedTypes: ['pharmacy', 'drugstore'],
               rankPreference: placesLib.SearchNearbyRankPreference.DISTANCE,
               maxResultCount: 20,
             }),
@@ -887,6 +937,24 @@ async function runAdaptiveNearbyGrid(
             .map((p) => mapPlaceToDiscoveredPharmacy(p, opts.origin, 'RETAIL_MEDICAL'))
             .filter((x): x is DiscoveredPharmacy => Boolean(x))
         );
+
+        const depth = task.depth ?? 0;
+        if (
+          (places?.length || 0) >= 18 &&
+          depth < 1 &&
+          task.radiusMeters > minSubRadius &&
+          callsMade + queue.length < maxTotalCalls
+        ) {
+          const childRadius = Math.max(minSubRadius, Math.round(task.radiusMeters * 0.55));
+          const offsetKm = (task.radiusMeters * 0.45) / 1000;
+          children = [0, 180].map((deg) => ({
+            kind: 'TEXT' as const,
+            query: task.query,
+            center: offsetLatLng(task.center, offsetKm, deg),
+            radiusMeters: childRadius,
+            depth: depth + 1,
+          }));
+        }
       }
     } catch (err) {
       if (isMapsQuotaError(err)) {
@@ -915,7 +983,7 @@ async function runAdaptiveNearbyGrid(
       items: currentFiltered,
     });
 
-    if (consecutiveZeroNewWaves >= 2 && deduper.items.length > 0) {
+    if (consecutiveZeroNewWaves >= 3 && deduper.items.length > 0) {
       break;
     }
   }
@@ -954,34 +1022,35 @@ export async function deepScanNearbyMedicals(
 
   const circleLimit = deepMode
     ? safeKm > 50
-      ? 8
-      : 5
+      ? 10
+      : 6
     : safeKm <= 10
-      ? 1
+      ? 2
       : safeKm <= 35
-        ? 2
-        : 3;
+        ? 4
+        : 5;
 
   const initialCircles = buildInitialCircleTasks(origin, safeKm).slice(0, circleLimit);
   const sweepRadius = Math.min(50000, Math.round(safeKm * 1000));
 
   const textSweeps: Array<{ query: string; center: { lat: number; lng: number }; radiusMeters: number }> = [
-    { query: 'retail medical store pharmacy chemist', center: origin, radiusMeters: sweepRadius },
+    { query: 'medical store pharmacy chemist', center: origin, radiusMeters: sweepRadius },
+    { query: 'chemist druggist medical shop', center: origin, radiusMeters: sweepRadius },
   ];
 
-  if (deepMode && safeKm > 15) {
-    textSweeps.push({ query: 'medical shop druggist pharmacy', center: origin, radiusMeters: sweepRadius });
+  if (deepMode) {
+    textSweeps.push({ query: 'aushadhi pharmacy medicals', center: origin, radiusMeters: sweepRadius });
   }
 
   const maxTotalCalls = deepMode
     ? safeKm > 25
-      ? 14
-      : 8
+      ? 16
+      : 10
     : safeKm <= 10
-      ? 2
+      ? 4
       : safeKm <= 35
-        ? 3
-        : 4;
+        ? 6
+        : 8;
 
   const results = await runAdaptiveNearbyGrid(placesLib, {
     origin,
@@ -989,8 +1058,8 @@ export async function deepScanNearbyMedicals(
     textSweeps,
     maxRadiusKmFilter: safeKm,
     maxTotalCalls,
-    minSubdivideRadiusMeters: safeKm > 50 ? 1500 : 550,
-    maxDepth: deepMode ? 1 : 0,
+    minSubdivideRadiusMeters: safeKm > 50 ? 1500 : 500,
+    maxDepth: 1,
     onProgress,
     signal,
   });
@@ -1091,31 +1160,31 @@ export async function scanAreaPharmaciesDeep(
   const textSweeps: Array<{ query: string; center: { lat: number; lng: number }; radiusMeters: number }> = [];
 
   if (opts.pincodeFilter) {
-    textSweeps.push({
-      query: `medical store pharmacy chemist ${opts.pincodeFilter} India`,
-      center: origin,
-      radiusMeters: 12000,
-    });
-    if (opts.deepMode) {
-      textSweeps.push({
-        query: `retail pharmacy druggist ${opts.pincodeFilter}`,
+    textSweeps.push(
+      {
+        query: `medical store pharmacy chemist ${opts.pincodeFilter} India`,
         center: origin,
         radiusMeters: 12000,
-      });
-    }
+      },
+      {
+        query: `chemist medical shop druggist ${opts.pincodeFilter}`,
+        center: origin,
+        radiusMeters: 12000,
+      }
+    );
   } else {
-    textSweeps.push({
-      query: `retail medical store pharmacy chemist ${opts.textScope}`,
-      center: origin,
-      radiusMeters: Math.min(50000, opts.radiusMeters),
-    });
-    if (opts.deepMode) {
-      textSweeps.push({
-        query: `medical shop druggist ${opts.textScope}`,
+    textSweeps.push(
+      {
+        query: `medical store pharmacy chemist ${opts.textScope}`,
         center: origin,
         radiusMeters: Math.min(50000, opts.radiusMeters),
-      });
-    }
+      },
+      {
+        query: `chemist medical shop druggist ${opts.textScope}`,
+        center: origin,
+        radiusMeters: Math.min(50000, opts.radiusMeters),
+      }
+    );
   }
 
   if (opts.deepMode && opts.subAreas && opts.subAreas.length > 0) {
@@ -1129,15 +1198,15 @@ export async function scanAreaPharmaciesDeep(
     }
   }
 
-  // Adaptive call budget: quiet PINs stop after 1–2 calls; dense PINs/cities (>= 18 results) subdivide to capture all stores
-  const maxTotalCalls = opts.mode === 'PINCODE' ? (opts.deepMode ? 10 : 5) : opts.deepMode ? 10 : 4;
+  // Adaptive call budget: quiet PINs stop early; dense PINs/cities (>= 18 results) subdivide to capture all stores
+  const maxTotalCalls = opts.mode === 'PINCODE' ? (opts.deepMode ? 12 : 6) : opts.deepMode ? 12 : 6;
 
   const rawItems = await runAdaptiveNearbyGrid(placesLib, {
     origin,
     initialCircles,
     textSweeps,
     maxTotalCalls,
-    minSubdivideRadiusMeters: opts.mode === 'PINCODE' ? 500 : 800,
+    minSubdivideRadiusMeters: opts.mode === 'PINCODE' ? 450 : 750,
     maxDepth: 1,
     onProgress: (info) => {
       const processed = opts.pincodeFilter
@@ -1163,13 +1232,29 @@ export async function scanAreaPharmaciesDeep(
 
 function filterAndRankByPincode(items: DiscoveredPharmacy[], pin: string): DiscoveredPharmacy[] {
   const cleanPin = pin.trim();
-  const filtered = items.filter((item) => {
-    if (!item.pincode) {
-      return item.address.includes(cleanPin) || (item.distanceKm ?? 99) <= 7;
-    }
-    return item.pincode === cleanPin || item.address.includes(cleanPin);
-  });
-  const base = filtered.length > 0 ? filtered : items;
+  const exactMatches = items.filter(
+    (item) => item.pincode === cleanPin || item.address.includes(cleanPin)
+  );
+  const missingPinNear = items.filter(
+    (item) =>
+      !item.pincode &&
+      !item.address.includes(cleanPin) &&
+      (item.distanceKm ?? 99) <= 6
+  );
+
+  let base: DiscoveredPharmacy[];
+  if (exactMatches.length >= 6) {
+    base = [...exactMatches, ...missingPinNear];
+  } else {
+    const closeRadius = items.filter(
+      (item) =>
+        item.pincode === cleanPin ||
+        item.address.includes(cleanPin) ||
+        (item.distanceKm ?? 99) <= 6
+    );
+    base = closeRadius.length > 0 ? closeRadius : items;
+  }
+
   return [...base].sort((a, b) => {
     const aExact = a.pincode === cleanPin || a.address.includes(cleanPin) ? 0 : 1;
     const bExact = b.pincode === cleanPin || b.address.includes(cleanPin) ? 0 : 1;
@@ -1178,9 +1263,21 @@ function filterAndRankByPincode(items: DiscoveredPharmacy[], pin: string): Disco
   });
 }
 
+function buildBoundsFromCenterKm(center: { lat: number; lng: number }, radiusKm: number): BoundsBox {
+  const safeKm = Math.max(2, Math.min(250, radiusKm));
+  const latDelta = safeKm / 110.574;
+  const lngDelta = safeKm / (111.32 * Math.max(0.25, Math.cos((center.lat * Math.PI) / 180)));
+  return {
+    north: Math.min(89.9, center.lat + latDelta),
+    south: Math.max(-89.9, center.lat - latDelta),
+    east: Math.min(179.9, center.lng + lngDelta),
+    west: Math.max(-179.9, center.lng - lngDelta),
+  };
+}
+
 /**
  * Live Google Places discovery for All-India Pharma, Cosmetic & Ayurvedic Wholesale Distributors.
- * Strictly filters OUT retail pharmacies/chemists so only wholesale agencies & stockists appear.
+ * Strictly filters OUT retail pharmacies/chemists/salons so only verified wholesale agencies appear.
  */
 export async function scanWholesaleAgencies(
   placesLib: google.maps.PlacesLibrary,
@@ -1191,12 +1288,17 @@ export async function scanWholesaleAgencies(
     radiusKm?: number;
     subAreas?: string[];
     pincodeFilter?: string;
+    nearbyGpsMode?: boolean;
+    extraCenters?: Array<{ lat: number; lng: number; label: string }>;
     deepMode?: boolean;
     onProgress?: (info: ScanProgressInfo) => void;
     signal?: { cancelled: boolean };
   }
 ): Promise<DiscoveredPharmacy[]> {
-  const cacheKey = `ws:${opts.category}:${opts.locationText.trim().toLowerCase()}:${opts.radiusKm || 0}:${opts.pincodeFilter || ''}:${opts.deepMode ? 'deep' : 'std'}`;
+  const originKey = opts.nearbyGpsMode
+    ? `${opts.center.lat.toFixed(2)},${opts.center.lng.toFixed(2)}`
+    : '';
+  const cacheKey = `ws:${opts.category}:${opts.locationText.trim().toLowerCase()}:${originKey}:${opts.radiusKm || 0}:${opts.pincodeFilter || ''}:${opts.deepMode ? 'deep' : 'std'}`;
   const cached = scanResultCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now() && cached.items.length > 0) {
     const cleanCached = filterWholesaleDistributorsOnly(cached.items, opts.category);
@@ -1211,39 +1313,52 @@ export async function scanWholesaleAgencies(
 
   const origin = opts.center;
 
+  // Clean natural wholesale queries (never use "-retail" web-search operators inside Google Places API)
   const categoryPrefixes: Array<{ prefix: string; cat: BusinessCategory }> = [];
   if (opts.category === 'ALL' || opts.category === 'PHARMA_WHOLESALE') {
     categoryPrefixes.push({
-      prefix: 'pharmaceutical wholesale distributor stockist agency -retail -cosmetic -ayurvedic',
+      prefix: 'pharmaceutical wholesale distributor stockist',
+      cat: 'PHARMA_WHOLESALE',
+    });
+    categoryPrefixes.push({
+      prefix: 'medicine wholesale agency pharma distributor depot',
       cat: 'PHARMA_WHOLESALE',
     });
     if (opts.deepMode || opts.category === 'PHARMA_WHOLESALE') {
       categoryPrefixes.push({
-        prefix: 'pharma medicine C&F depot wholesale supplier -retail',
+        prefix: 'medical wholesale supplier C&F surgical pharma house',
         cat: 'PHARMA_WHOLESALE',
       });
     }
   }
   if (opts.category === 'ALL' || opts.category === 'COSMETIC_WHOLESALE') {
     categoryPrefixes.push({
-      prefix: 'cosmetic beauty wholesale distributor agency -salon -parlour -parlor',
+      prefix: 'cosmetic wholesale distributor',
+      cat: 'COSMETIC_WHOLESALE',
+    });
+    categoryPrefixes.push({
+      prefix: 'cosmetics beauty products wholesale agency stockist',
       cat: 'COSMETIC_WHOLESALE',
     });
     if (opts.deepMode || opts.category === 'COSMETIC_WHOLESALE') {
       categoryPrefixes.push({
-        prefix: 'cosmetics skincare beauty wholesale stockist dealer -salon',
+        prefix: 'skincare makeup perfumery wholesale dealer supplier',
         cat: 'COSMETIC_WHOLESALE',
       });
     }
   }
   if (opts.category === 'ALL' || opts.category === 'AYURVEDIC_WHOLESALE') {
     categoryPrefixes.push({
-      prefix: 'ayurvedic herbal medicine wholesale distributor agency -clinic',
+      prefix: 'ayurvedic wholesale distributor',
+      cat: 'AYURVEDIC_WHOLESALE',
+    });
+    categoryPrefixes.push({
+      prefix: 'ayurvedic herbal medicine wholesale agency stockist',
       cat: 'AYURVEDIC_WHOLESALE',
     });
     if (opts.deepMode || opts.category === 'AYURVEDIC_WHOLESALE') {
       categoryPrefixes.push({
-        prefix: 'ayurvedic herbal wholesale stockist dealer distributor',
+        prefix: 'herbal ayurveda distributor pharma dealer depot',
         cat: 'AYURVEDIC_WHOLESALE',
       });
     }
@@ -1254,26 +1369,60 @@ export async function scanWholesaleAgencies(
     cat: BusinessCategory;
     center: { lat: number; lng: number };
     radiusMeters: number;
+    strictBounds?: BoundsBox;
     depth: number;
   };
 
   const queue: WholesaleTask[] = [];
   const effectiveLocation = opts.pincodeFilter
-    ? `${opts.pincodeFilter}, ${opts.locationText}`
+    ? opts.locationText.includes(opts.pincodeFilter)
+      ? opts.locationText
+      : `${opts.pincodeFilter}, ${opts.locationText}`
     : opts.locationText;
 
-  for (const cp of categoryPrefixes) {
-    queue.push({
-      query: `${cp.prefix} ${effectiveLocation}`,
-      cat: cp.cat,
-      center: origin,
-      radiusMeters: Math.min(50000, Math.round((opts.radiusKm || (opts.pincodeFilter ? 12 : 35)) * 1000)),
-      depth: 0,
-    });
+  const activeKm = opts.radiusKm || (opts.pincodeFilter ? 10 : opts.nearbyGpsMode ? 25 : 35);
+  const searchRadiusM = Math.min(50000, Math.round(activeKm * 1000));
+  const useStrictBounds = Boolean(
+    (opts.nearbyGpsMode && activeKm <= 120) || (opts.radiusKm && opts.radiusKm > 0 && opts.radiusKm <= 120)
+  );
+  const rootStrictBounds = useStrictBounds ? buildBoundsFromCenterKm(origin, activeKm) : undefined;
+
+  if (opts.extraCenters && opts.extraCenters.length > 0 && !opts.pincodeFilter && !opts.nearbyGpsMode) {
+    for (const hub of opts.extraCenters) {
+      const firstPrefix = categoryPrefixes[0];
+      if (firstPrefix) {
+        queue.push({
+          query: `${firstPrefix.prefix} ${hub.label}`,
+          cat: firstPrefix.cat,
+          center: { lat: hub.lat, lng: hub.lng },
+          radiusMeters: 30000,
+          strictBounds: buildBoundsFromCenterKm({ lat: hub.lat, lng: hub.lng }, 30),
+          depth: 0,
+        });
+      }
+    }
+  } else {
+    for (const cp of categoryPrefixes) {
+      const q = opts.nearbyGpsMode
+        ? effectiveLocation
+          ? `${cp.prefix} near ${effectiveLocation}`
+          : cp.prefix
+        : effectiveLocation
+          ? `${cp.prefix} ${effectiveLocation}`
+          : cp.prefix;
+      queue.push({
+        query: q,
+        cat: cp.cat,
+        center: origin,
+        radiusMeters: searchRadiusM,
+        strictBounds: rootStrictBounds,
+        depth: 0,
+      });
+    }
   }
 
-  if (opts.deepMode && opts.radiusKm && opts.radiusKm > 0) {
-    const sectors = buildInitialCircleTasks(origin, opts.radiusKm).slice(0, 3);
+  if ((opts.deepMode || (opts.radiusKm && opts.radiusKm > 15)) && opts.category !== 'ALL' && !opts.extraCenters?.length) {
+    const sectors = buildInitialCircleTasks(origin, activeKm).slice(0, 4);
     const primaryCat = categoryPrefixes[0];
     if (primaryCat) {
       for (const sector of sectors) {
@@ -1282,6 +1431,7 @@ export async function scanWholesaleAgencies(
           cat: primaryCat.cat,
           center: sector.center,
           radiusMeters: sector.radiusMeters,
+          strictBounds: buildBoundsFromCenterKm(sector.center, Math.max(4, sector.radiusMeters / 1000)),
           depth: 0,
         });
       }
@@ -1289,7 +1439,7 @@ export async function scanWholesaleAgencies(
   }
 
   if (opts.deepMode && opts.subAreas && opts.subAreas.length > 0) {
-    const subs = Array.from(new Set(opts.subAreas.map((s) => s.trim()).filter(Boolean))).slice(0, 2);
+    const subs = Array.from(new Set(opts.subAreas.map((s) => s.trim()).filter(Boolean))).slice(0, 3);
     const mainPrefix = categoryPrefixes[0];
     if (mainPrefix) {
       for (const sub of subs) {
@@ -1305,7 +1455,7 @@ export async function scanWholesaleAgencies(
   }
 
   const deduper = new IncrementalStoreDeduplicator();
-  const maxTotalCalls = opts.deepMode ? 10 : opts.category === 'ALL' ? 4 : 3;
+  const maxTotalCalls = opts.deepMode ? 12 : opts.category === 'ALL' ? 8 : 6;
   let callsMade = 0;
   let completedSectors = 0;
   let totalScheduled = Math.min(maxTotalCalls, queue.length);
@@ -1328,18 +1478,26 @@ export async function scanWholesaleAgencies(
     callsMade += 1;
 
     try {
+      const requestBody: google.maps.places.SearchByTextRequest = {
+        textQuery: task.query,
+        fields: PLACE_FIELDS,
+        region: 'in',
+        maxResultCount: 20,
+        ...(opts.nearbyGpsMode || (opts.radiusKm && opts.radiusKm > 0 && opts.radiusKm <= 60)
+          ? { rankPreference: placesLib.SearchByTextRankPreference.DISTANCE }
+          : {}),
+        ...(task.strictBounds
+          ? { locationRestriction: task.strictBounds }
+          : {
+              locationBias: {
+                center: task.center,
+                radius: Math.min(50000, Math.max(1000, task.radiusMeters)),
+              },
+            }),
+      };
+
       const { places } = await executePlacesWithRetry(
-        () =>
-          placesLib.Place.searchByText({
-            textQuery: task.query,
-            fields: PLACE_FIELDS,
-            region: 'in',
-            maxResultCount: 20,
-            locationBias: {
-              center: task.center,
-              radius: Math.min(50000, Math.max(1000, task.radiusMeters)),
-            },
-          }),
+        () => placesLib.Place.searchByText(requestBody),
         opts.signal,
         true
       );
@@ -1356,23 +1514,29 @@ export async function scanWholesaleAgencies(
       deduper.addBatch(mapped);
 
       if (
-        (places?.length || 0) >= 18 &&
+        (places?.length || 0) >= 16 &&
         task.depth < 1 &&
-        task.radiusMeters > 3000 &&
+        task.radiusMeters > 2500 &&
         callsMade + queue.length < maxTotalCalls
       ) {
         const childRadius = Math.max(2000, Math.round(task.radiusMeters * 0.55));
         const offsetKm = (task.radiusMeters * 0.45) / 1000;
         const room = Math.max(0, maxTotalCalls - (callsMade + queue.length));
-        const children = [0, 180]
+        const children = [0, 90, 180, 270]
           .slice(0, room)
-          .map((deg) => ({
-            query: task.query,
-            cat: task.cat,
-            center: offsetLatLng(task.center, offsetKm, deg),
-            radiusMeters: childRadius,
-            depth: task.depth + 1,
-          }));
+          .map((deg) => {
+            const childCenter = offsetLatLng(task.center, offsetKm, deg);
+            return {
+              query: task.query,
+              cat: task.cat,
+              center: childCenter,
+              radiusMeters: childRadius,
+              strictBounds: task.strictBounds
+                ? buildBoundsFromCenterKm(childCenter, Math.max(2, childRadius / 1000))
+                : undefined,
+              depth: task.depth + 1,
+            };
+          });
         queue.push(...children);
         totalScheduled = Math.min(maxTotalCalls, Math.max(totalScheduled, callsMade + queue.length));
       }
@@ -1402,3 +1566,46 @@ export async function scanWholesaleAgencies(
   }
   return finalResults;
 }
+
+/**
+ * Category-strict nearby discovery around a user's marked location / My Medical pin.
+ * Strictly isolates Retail Medical, Pharma Wholesale, Cosmetic Wholesale, and Ayurvedic Wholesale.
+ */
+export async function scanCategoryAroundPoint(
+  placesLib: google.maps.PlacesLibrary,
+  opts: {
+    origin: { lat: number; lng: number };
+    radiusKm: number;
+    category: BusinessCategory;
+    locationLabel?: string;
+    pincodeFilter?: string;
+    deepMode?: boolean;
+    onProgress?: (info: ScanProgressInfo) => void;
+    signal?: { cancelled: boolean };
+  }
+): Promise<DiscoveredPharmacy[]> {
+  if (opts.category === 'RETAIL_MEDICAL') {
+    const items = await deepScanNearbyMedicals(
+      placesLib,
+      opts.origin,
+      opts.radiusKm,
+      opts.onProgress,
+      opts.signal,
+      Boolean(opts.deepMode)
+    );
+    return opts.pincodeFilter ? filterAndRankByPincode(items, opts.pincodeFilter) : items;
+  }
+
+  return scanWholesaleAgencies(placesLib, {
+    category: opts.category,
+    locationText: opts.locationLabel || '',
+    center: opts.origin,
+    radiusKm: opts.radiusKm,
+    pincodeFilter: opts.pincodeFilter,
+    nearbyGpsMode: true,
+    deepMode: opts.deepMode,
+    onProgress: opts.onProgress,
+    signal: opts.signal,
+  });
+}
+

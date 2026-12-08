@@ -49,7 +49,9 @@ import {
 import {
   districtsMatch,
   filterRetailMedicalsOnly,
+  matchIndianStateName,
   resolveIndianAreaZeroQuota,
+  resolvePlaceLocationAndBounds,
   scanAreaPharmaciesDeep,
   ScanProgressInfo,
   triggerQuotaEventIfNeeded,
@@ -138,11 +140,14 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
       try {
         const token = await firebaseUser.getIdToken();
         const params = new URLSearchParams();
-        if (selectedState) params.set('state', selectedState);
-        if (selectedDistrict) params.set('district', selectedDistrict);
         const qClean = searchQuery.trim();
+        const qIsExactPin = /^\d{6}$/.test(qClean);
+        if (!qIsExactPin) {
+          if (selectedState) params.set('state', selectedState);
+          if (selectedDistrict) params.set('district', selectedDistrict);
+        }
         if (qClean) params.set('q', qClean);
-        params.set('limit', '500');
+        params.set('limit', '2500');
 
         const res = await fetch(`/api/pincodes/search?${params.toString()}`, {
           headers: { Authorization: `Bearer ${token}` },
@@ -355,9 +360,14 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
       }
     > = {};
 
+    const qClean = searchQuery.trim();
+    const qIsPin = /^\d{6}$/.test(qClean);
+
     for (const item of apiPincodes) {
-      if (selectedState && item.state.toLowerCase() !== selectedState.toLowerCase()) continue;
-      if (selectedDistrict && !districtsMatch(item.district, selectedDistrict)) continue;
+      if (!qIsPin) {
+        if (selectedState && item.state.toLowerCase() !== selectedState.toLowerCase()) continue;
+        if (selectedDistrict && !districtsMatch(item.district, selectedDistrict)) continue;
+      }
       if (!mapPin[item.pincode]) {
         mapPin[item.pincode] = {
           pincode: item.pincode,
@@ -539,8 +549,8 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
       const rawQuery = searchQuery.trim();
       const queryIsPin = /^\d{6}$/.test(rawQuery);
       const activePin = opts?.pincode ?? selectedPincode ?? (queryIsPin ? rawQuery : undefined);
-      const activeState = opts?.state ?? selectedState;
-      const activeDistrict = opts?.district ?? selectedDistrict;
+      let activeState = opts?.state ?? selectedState;
+      let activeDistrict = opts?.district ?? selectedDistrict;
       const activeTaluka = opts?.taluka ?? selectedTaluka;
       const activeVillage = opts?.village ?? selectedVillage;
       const activeCity =
@@ -566,23 +576,54 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
             ? getStateCenter(activeState)
             : targetMapView.center);
 
-      if (!talObj && (activePin || activeCity) && !opts?.silent) {
+      if (!talObj && (activePin || activeCity)) {
+        const lookupKey = activePin || activeCity || '';
         const idToken = firebaseUser ? await firebaseUser.getIdToken().catch(() => undefined) : undefined;
-        const zeroGeo = await resolveIndianAreaZeroQuota(activePin || activeCity || '', idToken);
-        if (zeroGeo?.center) {
-          biasCenter = zeroGeo.center;
+        let resolvedGeo = await resolveIndianAreaZeroQuota(lookupKey, idToken);
+        if (!resolvedGeo?.center && !opts?.silent) {
+          const fallbackGeo = await resolvePlaceLocationAndBounds(
+            placesLib,
+            activePin ? `${activePin}, India` : `${lookupKey}, India`,
+            true
+          );
+          if (fallbackGeo?.center) {
+            resolvedGeo = { label: fallbackGeo.label, center: fallbackGeo.center };
+          }
+        }
+        if (resolvedGeo?.center) {
+          biasCenter = resolvedGeo.center;
+        }
+        if (resolvedGeo?.state) {
+          const matchedState = matchIndianStateName(resolvedGeo.state);
+          if (matchedState && matchedState.toLowerCase() !== activeState.toLowerCase()) {
+            activeState = matchedState;
+            activeDistrict = resolvedGeo.district || '';
+            if (!opts?.silent) {
+              setSelectedState(matchedState);
+              setSelectedDistrict(resolvedGeo.district || null);
+              setSelectedTaluka(null);
+              setSelectedVillage(null);
+            }
+          } else if (resolvedGeo.district && !activeDistrict) {
+            activeDistrict = resolvedGeo.district;
+          }
+        } else if (activePin && !opts?.state) {
+          // Avoid polluting an unresolved cross-state PIN search with an unrelated default Gujarat filter
+          activeState = '';
+          activeDistrict = '';
         }
       }
 
-      const parts = [
-        activeCity,
-        activeVillage,
-        activeTaluka ? `${activeTaluka} Taluka` : undefined,
-        activeDistrict,
-        activeState,
-        activePin,
-        'India',
-      ].filter(Boolean);
+      const parts = activePin
+        ? [activePin, activeDistrict, activeState, 'India'].filter(Boolean)
+        : [
+            activeCity,
+            activeVillage,
+            activeTaluka ? `${activeTaluka} Taluka` : undefined,
+            activeDistrict,
+            activeState,
+            'India',
+          ].filter(Boolean);
 
       const modeKind = activePin
         ? 'PINCODE'
@@ -798,24 +839,31 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
     );
   };
 
+  const mergedScopeForExport = useMemo(() => {
+    const unsavedLive = discovered.filter(
+      (store) =>
+        !findDuplicateMedical(
+          {
+            name: store.name,
+            phone: store.phone || '',
+            placeId: store.placeId,
+            lat: store.lat,
+            lng: store.lng,
+            city: store.city,
+          },
+          scopedSavedStores
+        )
+    );
+    return { saved: scopedSavedStores, unsavedLive, total: scopedSavedStores.length + unsavedLive.length };
+  }, [scopedSavedStores, discovered]);
+
   const handleDownloadScopeExcel = async () => {
     if (!permissions.canExportData) return;
     const scopeSlug = [selectedState, selectedDistrict, selectedTaluka, selectedVillage, selectedPincode]
       .filter(Boolean)
       .join('_') || 'all_india';
 
-    if ((activeListTab === 'discovered' && discovered.length > 0) || (scopedSavedStores.length === 0 && discovered.length > 0)) {
-      downloadDiscoveredExcelCsv(discovered, `medi_locator_live_${scopeSlug}`);
-      await recordExportLog('CSV', discovered.length);
-      setScanNotice(
-        lang === 'gu'
-          ? `Google Maps પર મળેલા ${discovered.length} મેડિકલની Excel શીટ સીધી ડાઉનલોડ થઈ ગઈ.`
-          : `Downloaded Excel (.csv) directly for ${discovered.length} live discovered medical stores.`
-      );
-      return;
-    }
-
-    if (scopedSavedStores.length === 0) {
+    if (mergedScopeForExport.total === 0) {
       setScanNotice(
         lang === 'gu'
           ? 'Excel ડાઉનલોડ કરવા માટે આ વિસ્તારમાં પહેલા મેડિકલ સ્કેન અથવા સેવ કરો.'
@@ -824,12 +872,40 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
       return;
     }
 
-    downloadMedicalsExcelCsv(scopedSavedStores, `medi_locator_${scopeSlug}`);
-    await recordExportLog('CSV', scopedSavedStores.length);
+    if (mergedScopeForExport.unsavedLive.length === 0) {
+      downloadMedicalsExcelCsv(mergedScopeForExport.saved, `medi_locator_${scopeSlug}`);
+      await recordExportLog('CSV', mergedScopeForExport.saved.length);
+      setScanNotice(
+        lang === 'gu'
+          ? `${mergedScopeForExport.saved.length} મેડિકલની Excel શીટ ડાઉનલોડ થઈ ગઈ.`
+          : `Downloaded Excel (.csv) with ${mergedScopeForExport.saved.length} medical stores.`
+      );
+      return;
+    }
+
+    const combined: DiscoveredPharmacy[] = [
+      ...mergedScopeForExport.saved.map((s) => ({
+        placeId: s.placeId || s.medicalId,
+        name: s.name,
+        address: s.address,
+        phone: s.phone,
+        lat: s.lat,
+        lng: s.lng,
+        mapsUri: s.mapsLink,
+        city: s.city,
+        district: s.district,
+        state: s.state,
+        pincode: s.pincode,
+        businessCategory: s.businessCategory,
+      })),
+      ...mergedScopeForExport.unsavedLive,
+    ];
+    downloadDiscoveredExcelCsv(combined, `medi_locator_${scopeSlug}`);
+    await recordExportLog('CSV', combined.length);
     setScanNotice(
       lang === 'gu'
-        ? `${scopedSavedStores.length} મેડિકલની Excel શીટ ડાઉનલોડ થઈ ગઈ.`
-        : `Downloaded Excel (.csv) with ${scopedSavedStores.length} medical stores.`
+        ? `કુલ ${combined.length} મેડિકલ (Saved + Live) ની સંપૂર્ણ Excel શીટ ડાઉનલોડ થઈ ગઈ.`
+        : `Downloaded complete Excel (.csv) with ${combined.length} medical stores (Saved + Live).`
     );
   };
 
@@ -1689,18 +1765,14 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
                   </button>
                 )}
 
-                {permissions.canExportData && (scopedSavedStores.length > 0 || discovered.length > 0) && (
+                {permissions.canExportData && mergedScopeForExport.total > 0 && (
                   <button
                     type="button"
                     onClick={() => void handleDownloadScopeExcel()}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                   >
                     <Download className="w-3 h-3 text-emerald-700" />
-                    {t('downloadExcel')} (
-                    {activeListTab === 'discovered' && discovered.length > 0
-                      ? discovered.length
-                      : scopedSavedStores.length || discovered.length}
-                    )
+                    {t('downloadExcel')} ({mergedScopeForExport.total})
                   </button>
                 )}
               </div>

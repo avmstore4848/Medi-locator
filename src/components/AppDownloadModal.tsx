@@ -16,6 +16,9 @@ export const AppDownloadModal: React.FC<AppDownloadModalProps> = ({ onClose }) =
 
   const appUrl = typeof window !== 'undefined' ? window.location.origin : '';
   const isIframe = typeof window !== 'undefined' && window.self !== window.top;
+  const isAiStudioHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname.startsWith('ais-dev-') || window.location.hostname.startsWith('ais-pre-'));
 
   const handleCopyUrl = async () => {
     try {
@@ -30,27 +33,28 @@ export const AppDownloadModal: React.FC<AppDownloadModalProps> = ({ onClose }) =
   const handleDownloadApkGuide = () => {
     const manifestUrl = `${appUrl}/manifest.webmanifest`;
     const content = [
-      `MEDI LOCATOR (v${APP_VERSION}) — Android WebAPK & Play-Ready APK Packaging Guide`,
+      `MEDI LOCATOR (v${APP_VERSION}) — Android App & APK Packaging Guide`,
       '========================================================================',
       '',
-      `Live App URL: ${appUrl}`,
+      `Current URL: ${appUrl}`,
       `Web App Manifest: ${manifestUrl}`,
       '',
-      'OPTION 1 (Instant Android App Install — No Computer Needed):',
-      '1. Open the Live App URL above in Google Chrome on your Android phone.',
-      '2. Tap the 3-dot Chrome menu (⋮) -> "Install app" or "Add to Home screen".',
-      '3. Android automatically generates and installs a signed WebAPK directly onto your phone.',
+      'METHOD 1 (Direct Android App Install — Works Now Without Computer):',
+      '1. Copy the Shared App URL (https://ais-pre-...) and open it in Google Chrome on your Android phone.',
+      '2. Sign in once if prompted, wait 3 seconds, then tap Chrome 3-dot menu (⋮) -> "Install app" (or "Add to Home screen").',
+      '3. Android installs it on your phone as a standalone fullscreen WebAPK app.',
       '',
-      'OPTION 2 (Generate Standalone .apk Binary File using Bubblewrap or PWABuilder):',
-      'Because this web hosting server runs Node.js without Android Studio SDK, use either free official tool:',
-      '  A) PWABuilder (Browser-based, 2 minutes):',
-      '     - Visit https://www.pwabuilder.com',
-      `     - Enter URL: ${appUrl}`,
-      '     - Click Package for Stores -> Android -> Download .apk + .aab package.',
-      '  B) Google Bubblewrap CLI (On PC with Node.js):',
-      '     - npm i -g @bubblewrap/cli',
-      `     - bubblewrap init --manifest ${manifestUrl}`,
-      '     - bubblewrap build  (outputs app-release-signed.apk)',
+      'WHY PWABUILDER SHOWS "Missing Name / Manifest" ON AI STUDIO LINKS:',
+      'AI Studio preview/share URLs (ais-dev-* / ais-pre-*) place a Google security cookie redirect',
+      'in front of bots and external servers, so PWABuilder.com cannot read index.html or manifest.webmanifest.',
+      '',
+      'METHOD 2 (Standalone .apk Binary File — Public Host or Capacitor/Bubblewrap):',
+      '1. Host/deploy this codebase on your own public Vercel, Firebase Hosting, or Cloud Run URL (without cookie gate).',
+      '2. Open https://www.pwabuilder.com with that public URL -> Package for Stores -> Android -> Download .apk.',
+      '   OR build locally on PC with Bubblewrap CLI:',
+      '   npm i -g @bubblewrap/cli',
+      '   bubblewrap init --manifest https://<your-public-domain>/manifest.webmanifest',
+      '   bubblewrap build',
     ].join('\n');
 
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
@@ -104,7 +108,7 @@ export const AppDownloadModal: React.FC<AppDownloadModalProps> = ({ onClose }) =
                 </p>
                 <p className="text-xs text-teal-800 mt-1 leading-relaxed">
                   {lang === 'gu'
-                    ? 'આ બટનથી એપ સીધી તમારા ફોન અથવા કમ્પ્યુટરમાં ઇન્સ્ટોલ થાય છે — Play Store વિના જ અસલી એપની જેમ ચાલે છે.'
+                    ? 'તમારા Android ફોનના Chrome બ્રાઉઝરમાં Shared Link ખોલીને સીધી એપ ઇન્સ્ટોલ કરો — Play Store કે અલગ APK વગર જ અસલી એપ તરીકે ચાલશે.'
                     : lang === 'hi'
                       ? 'यह सीधे आपके Android फोन या PC पर ऐप आइकन इंस्टॉल करता है।'
                       : 'Installs MEDI LOCATOR directly onto your Android home screen or PC as a standalone offline-ready app.'}
@@ -145,7 +149,7 @@ export const AppDownloadModal: React.FC<AppDownloadModalProps> = ({ onClose }) =
                 className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-white px-3.5 py-2 text-xs font-semibold text-teal-900 hover:bg-teal-100"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                {lang === 'gu' ? 'બ્રાઉઝરમાં અલગથી ખોલો (Install માટે)' : 'Open Direct App Tab'}
+                {lang === 'gu' ? 'Chrome માં અલગથી ખોલો (Install માટે)' : 'Open Direct App Tab'}
               </a>
 
               <button
@@ -161,7 +165,7 @@ export const AppDownloadModal: React.FC<AppDownloadModalProps> = ({ onClose }) =
             {isIframe && (
               <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                 {lang === 'gu'
-                  ? 'નોંધ: પ્રીવ્યૂ વિન્ડોમાં બ્રાઉઝરનું સીધું "Install" બટન બ્લોક હોય છે. ઉપરનું "બ્રાઉઝરમાં અલગથી ખોલો" દબાવી Chrome માં ખોલશો એટલે 1-ક્લિક Install આવી જશે.'
+                  ? 'નોંધ: પ્રીવ્યૂ વિન્ડોમાં બ્રાઉઝરનું સીધું "Install" બટન બ્લોક હોય છે. ઉપરનું "Chrome માં અલગથી ખોલો" દબાવી અથવા Shared Link ફોનના Chrome માં ખોલીને (⋮) → "Install app" દબાવો.'
                   : 'Note: Embedded preview iframes hide browser install prompts. Click "Open Direct App Tab" above in Chrome/Safari to trigger 1-click installation.'}
               </p>
             )}
@@ -175,8 +179,8 @@ export const AppDownloadModal: React.FC<AppDownloadModalProps> = ({ onClose }) =
               </div>
               <p className="text-[11px] text-slate-600 leading-relaxed">
                 {lang === 'gu'
-                  ? '૧. ઉપરની લિંક Android Chrome માં ખોલો.\n૨. જમણી બાજુ (⋮) મેનુ → "Install app" અથવા "Add to Home screen" દબાવો.'
-                  : '1. Open link in Android Chrome.\n2. Tap (⋮) Menu → "Install app" to create a native WebAPK icon.'}
+                  ? '૧. Shared Link ફોનના Chrome માં ખોલો.\n૨. જમણી બાજુ (⋮) મેનુ → "Install app" અથવા "Add to Home screen" દબાવો.'
+                  : '1. Open Shared Link in Android Chrome.\n2. Tap (⋮) Menu → "Install app" to create a native WebAPK icon.'}
               </p>
             </div>
 
@@ -210,14 +214,21 @@ export const AppDownloadModal: React.FC<AppDownloadModalProps> = ({ onClose }) =
               <div className="space-y-1">
                 <p className="font-bold text-slate-900">
                   {lang === 'gu'
-                    ? 'અલગ .apk ફાઈલ (Bubblewrap / PWABuilder) માટે:'
-                    : 'Need a standalone .apk file for sharing via WhatsApp / Play Store?'}
+                    ? 'અલગ .apk ફાઈલ અને PWABuilder વિશે ખાસ સૂચના:'
+                    : 'Why PWABuilder cannot scan AI Studio preview links & how to build an .apk'}
                 </p>
                 <p className="text-[11px] text-slate-600 leading-relaxed">
                   {lang === 'gu'
-                    ? 'આ વેબ સર્વર પર Android SDK ન હોવાથી અહીં સીધી .apk બાયનરી ફાઈલ બનતી નથી, પરંતુ તમે આ જ એપની લાઈવ લિંકને PWABuilder.com અથવા Google Bubblewrap માં નાખીને ૨ મિનિટમાં signed .apk બનાવી શકો છો.'
-                    : 'Because this web hosting server does not include the Android SDK compiler, you can wrap this live PWA URL into a signed .apk in 2 minutes via PWABuilder.com or Google Bubblewrap CLI.'}
+                    ? 'AI Studio ની ais-dev / ais-pre લિંક પર Google લોગિન/કૂકી ગેટ હોવાથી PWABuilder.com ને "Missing Name / Manifest" દેખાય છે. Standalone .apk બનાવવા માટે પહેલા એપને તમારા પોતાના પબ્લિક Vercel, Firebase Hosting અથવા Cloud Run ડોમેન પર Deploy કરો અને પછી તે પબ્લિક URL PWABuilder માં નાખો — ત્યાં સુધી ઉપરની રીતે Android Chrome માંથી સીધી WebAPK ઇન્સ્ટોલ કરો.'
+                    : 'AI Studio preview/share URLs (ais-dev / ais-pre) enforce a security cookie redirect that blocks external crawlers like PWABuilder ("Missing Name / Manifest"). To package a standalone .apk with PWABuilder or Bubblewrap, deploy this app to your own public Vercel / Firebase Hosting / Cloud Run URL first — or install directly via Android Chrome (⋮ → Install app) right now.'}
                 </p>
+                {isAiStudioHost && (
+                  <p className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 mt-1">
+                    {lang === 'gu'
+                      ? 'હાલ તમે AI Studio લિંક પર છો — PWABuilder આ લિંકને સ્કેન નહીં કરી શકે. ફોનમાં સીધું Chrome → (⋮) → Install app વાપરો.'
+                      : 'You are currently on an AI Studio preview host — PWABuilder cannot crawl this host directly. Use Android Chrome → (⋮) → Install app directly.'}
+                  </p>
+                )}
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -227,17 +238,8 @@ export const AppDownloadModal: React.FC<AppDownloadModalProps> = ({ onClose }) =
                 className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                {lang === 'gu' ? 'APK બનાવવાની ગાઈડ ડાઉનલોડ (.txt)' : 'Download APK Build Guide (.txt)'}
+                {lang === 'gu' ? 'APK ગાઈડ ડાઉનલોડ (.txt)' : 'Download APK Guide (.txt)'}
               </button>
-              <a
-                href="https://www.pwabuilder.com/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                Open PWABuilder
-              </a>
             </div>
           </div>
         </div>

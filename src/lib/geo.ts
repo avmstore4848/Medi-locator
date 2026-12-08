@@ -62,17 +62,27 @@ export function buildGoogleMapsDirectionsUrl(
   lat: number,
   lng: number,
   placeId?: string,
-  label?: string
+  label?: string,
+  origin?: { lat: number; lng: number } | null
 ): string {
   const dest = `${lat},${lng}`;
-  const base = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}`;
-  if (placeId) {
-    return `${base}&destination_place_id=${encodeURIComponent(placeId)}`;
+  const hasOrigin =
+    Boolean(origin) &&
+    typeof origin?.lat === 'number' &&
+    typeof origin?.lng === 'number' &&
+    Number.isFinite(origin.lat) &&
+    Number.isFinite(origin.lng);
+
+  let url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}`;
+  if (hasOrigin && origin) {
+    url += `&origin=${encodeURIComponent(`${origin.lat},${origin.lng}`)}&travelmode=driving`;
   }
-  if (label) {
+  if (placeId) {
+    url += `&destination_place_id=${encodeURIComponent(placeId)}`;
+  } else if (!hasOrigin && label) {
     return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${label} ${dest}`)}`;
   }
-  return base;
+  return url;
 }
 
 export function findDuplicateMedical(
@@ -462,4 +472,59 @@ export function downloadPincodeDirectoryCsv(rows: PincodeSummaryExportRow[], fil
   a.click();
   URL.revokeObjectURL(url);
 }
+
+export interface DistrictVillageExportRow {
+  state: string;
+  district: string;
+  taluka: string;
+  village: string;
+  branchType: string;
+  pincode: string;
+  lat?: number;
+  lng?: number;
+}
+
+export function downloadDistrictAtlasCsv(rows: DistrictVillageExportRow[], filenameBase: string): void {
+  const headers = [
+    'State',
+    'District',
+    'Taluka / Block',
+    'Village / Area / Post Office',
+    'Office Type',
+    'PIN Code',
+    'Latitude',
+    'Longitude',
+    'Google Maps Link',
+  ];
+  const escapeCsv = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const lines = rows.map((r) => {
+    const mapsUrl =
+      typeof r.lat === 'number' && typeof r.lng === 'number'
+        ? buildGoogleMapsDirectionsUrl(r.lat, r.lng, undefined, `${r.village} ${r.pincode}`)
+        : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${r.village} ${r.pincode} ${r.district} ${r.state} India`)}`;
+    return [
+      r.state,
+      r.district,
+      r.taluka,
+      r.village,
+      r.branchType,
+      r.pincode,
+      typeof r.lat === 'number' ? r.lat.toFixed(5) : '',
+      typeof r.lng === 'number' ? r.lng.toFixed(5) : '',
+      mapsUrl,
+    ]
+      .map(escapeCsv)
+      .join(',');
+  });
+  const csv = '\uFEFF' + [headers.join(','), ...lines].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const safeName = filenameBase.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'district_atlas';
+  a.href = url;
+  a.download = `${safeName}_villages_pincodes_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 

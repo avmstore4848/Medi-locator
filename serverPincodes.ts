@@ -273,7 +273,7 @@ export async function searchAllIndiaPincodes(opts: {
   const stateInput = (opts.state || '').trim();
   const districtInput = (opts.district || '').trim();
   const qInput = (opts.q || '').trim();
-  const limit = Math.min(1000, Math.max(20, Number(opts.limit) || 400));
+  const limit = Math.min(3000, Math.max(20, Number(opts.limit) || 400));
 
   // Direct 6-digit PIN lookup
   if (/^\d{6}$/.test(qInput)) {

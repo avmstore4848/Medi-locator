@@ -6,6 +6,7 @@ import {
   Compass,
   Download,
   FolderTree,
+  Layers,
   Map as MapIcon,
   MapPin,
   Package,
@@ -110,6 +111,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           >
             <MapPin className="w-4 h-4 text-teal-700" />
             {t('navMyMap')} ({stats.totalStores})
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('district-map')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-900 hover:bg-indigo-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Layers className="w-4 h-4 text-indigo-700" />
+            {t('navDistrictMap')}
           </button>
           <button
             type="button"

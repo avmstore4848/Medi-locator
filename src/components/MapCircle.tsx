@@ -12,6 +12,7 @@ interface MapCircleProps {
   fillOpacity?: number;
   strokeOpacity?: number;
   strokeWeight?: number;
+  clickable?: boolean;
   onRadiusMetersChange?: (meters: number) => void;
   onCenterChange?: (center: { lat: number; lng: number }) => void;
 }
@@ -27,6 +28,7 @@ export const MapCircle: React.FC<MapCircleProps> = ({
   fillOpacity = 0.12,
   strokeOpacity = 0.85,
   strokeWeight = 2,
+  clickable,
   onRadiusMetersChange,
   onCenterChange,
 }) => {
@@ -61,7 +63,7 @@ export const MapCircle: React.FC<MapCircleProps> = ({
       strokeWeight,
       fillColor,
       fillOpacity,
-      clickable: draggable || editable,
+      clickable: clickable ?? (draggable || editable),
     });
 
     circleRef.current = circle;
@@ -124,11 +126,12 @@ export const MapCircle: React.FC<MapCircleProps> = ({
         fillOpacity,
         strokeOpacity,
         strokeWeight,
+        clickable: clickable ?? (draggable || editable),
       });
     } finally {
       syncingRef.current = false;
     }
-  }, [center, radiusMeters, editable, draggable, strokeColor, fillColor, fillOpacity, strokeOpacity, strokeWeight]);
+  }, [center, radiusMeters, editable, draggable, strokeColor, fillColor, fillOpacity, strokeOpacity, strokeWeight, clickable]);
 
   return null;
 };

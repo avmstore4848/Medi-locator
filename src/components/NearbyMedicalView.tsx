@@ -18,9 +18,11 @@ import {
   Navigation,
   Phone,
   Plus,
+  Route,
   Search,
   Sparkles,
   Star,
+  X,
 } from 'lucide-react';
 import { BusinessCategory, DiscoveredPharmacy, MedicalStore } from '../types';
 import { useAuthWorkspace } from '../contexts/AuthWorkspaceContext';
@@ -37,12 +39,15 @@ import {
   deepScanNearbyMedicals,
   filterRetailMedicalsOnly,
   resolveIndianAreaZeroQuota,
+  resolvePlaceLocationAndBounds,
+  reverseGeocodeIndiaZeroQuota,
   scanAreaPharmaciesDeep,
   ScanProgressInfo,
   triggerQuotaEventIfNeeded,
 } from '../lib/placesHelpers';
 import { formatFirestoreErrorMessage } from '../lib/firebase';
 import { MapCircle } from './MapCircle';
+import { RouteDisplay, RouteSummaryInfo } from './RouteDisplay';
 
 const RADIUS_OPTIONS = [1, 3, 5, 10, 25, 50, 100];
 
@@ -97,11 +102,24 @@ export const NearbyMedicalView: React.FC = () => {
   const [savingAll, setSavingAll] = useState(false);
   const [results, setResults] = useState<DiscoveredPharmacy[]>([]);
   const [selectedPin, setSelectedPin] = useState<SelectedPin | null>(null);
+  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [userLocationLabel, setUserLocationLabel] = useState<string>('');
+  const [pinMyLocationMode, setPinMyLocationMode] = useState(false);
+  const [routeTarget, setRouteTarget] = useState<{
+    name: string;
+    lat: number;
+    lng: number;
+    placeId?: string;
+    address?: string;
+  } | null>(null);
+  const [routeSummary, setRouteSummary] = useState<RouteSummaryInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [searchedPin, setSearchedPin] = useState<string | null>(null);
   const autoTriedGpsRef = useRef(false);
+
+  const activeOrigin = userLocation || coords;
 
   const runNearbySearch = useCallback(
     async (origin: { lat: number; lng: number }, km: number, isDeep = false, pinCode: string | null = null) => {
@@ -185,19 +203,32 @@ export const NearbyMedicalView: React.FC = () => {
       setLocating(true);
       if (!silentOnFail) setError(null);
       navigator.geolocation.getCurrentPosition(
-        (pos) => {
+        async (pos) => {
           const origin = { lat: pos.coords.latitude, lng: pos.coords.longitude };
           setSearchedPin(null);
           setCoords(origin);
-          setLocationLabel(
+          setUserLocation(origin);
+          const defaultLabel =
             lang === 'gu'
               ? 'તમારું હાલનું GPS લોકેશન'
               : lang === 'hi'
                 ? 'आपकी वर्तमान GPS लोकेशन'
-                : 'Your Current GPS Location'
-          );
+                : 'Your Current GPS Location';
+          setLocationLabel(defaultLabel);
+          setUserLocationLabel(defaultLabel);
           setLocating(false);
           setError(null);
+
+          try {
+            const idToken = firebaseUser ? await firebaseUser.getIdToken().catch(() => undefined) : undefined;
+            const rev = await reverseGeocodeIndiaZeroQuota(origin.lat, origin.lng, idToken);
+            if (rev?.label) {
+              setUserLocationLabel(rev.label);
+              setLocationLabel(rev.label);
+            }
+          } catch {
+            // non-fatal
+          }
         },
         (geoErr) => {
           setLocating(false);
@@ -210,8 +241,47 @@ export const NearbyMedicalView: React.FC = () => {
         { enableHighAccuracy: true, timeout: 9000 }
       );
     },
-    [lang]
+    [lang, firebaseUser]
   );
+
+  const handleSetManualMyLocation = async (pt: { lat: number; lng: number }) => {
+    setUserLocation(pt);
+    if (!coords) setCoords(pt);
+    setPinMyLocationMode(false);
+    setError(null);
+    let label = `Pinned (${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)})`;
+    setUserLocationLabel(label);
+    try {
+      const idToken = firebaseUser ? await firebaseUser.getIdToken().catch(() => undefined) : undefined;
+      const rev = await reverseGeocodeIndiaZeroQuota(pt.lat, pt.lng, idToken);
+      if (rev?.label) {
+        label = rev.label;
+        setUserLocationLabel(rev.label);
+      }
+    } catch {
+      // non-fatal
+    }
+    setSaveMessage(
+      lang === 'gu'
+        ? `તમારું લોકેશન અહીં સેટ થયું: ${label}. હવે કોઈ પણ મેડિકલ પર ક્લિક કરીને રસ્તો (Directions) જુઓ.`
+        : `Your location is pinned at ${label}. Click any medical store to view the route & directions from here.`
+    );
+  };
+
+  const selectStoreForRoute = (pin: SelectedPin) => {
+    setSelectedPin(pin);
+    setRouteTarget({
+      name: pin.store.name,
+      lat: pin.store.lat,
+      lng: pin.store.lng,
+      placeId: pin.store.placeId,
+      address: pin.store.address,
+    });
+    if (map && !activeOrigin) {
+      map.panTo({ lat: pin.store.lat, lng: pin.store.lng });
+      map.setZoom(15);
+    }
+  };
 
   // Attempt silent GPS once on mount when Google Places is ready
   useEffect(() => {
@@ -330,23 +400,17 @@ export const NearbyMedicalView: React.FC = () => {
         return;
       }
 
-      // 2. Fallback to Google Places text geocoding only for unstructured landmarks
-      const { places } = await placesLib.Place.searchByText({
-        textQuery: `${q}, India`,
-        fields: ['displayName', 'location'],
-        region: 'in',
-        maxResultCount: 1,
-      });
-      const firstLoc = places?.[0]?.location;
-      if (firstLoc) {
-        const origin = {
-          lat: typeof firstLoc.lat === 'function' ? firstLoc.lat() : Number((firstLoc as any).lat),
-          lng: typeof firstLoc.lng === 'function' ? firstLoc.lng() : Number((firstLoc as any).lng),
-        };
+      // 2. Fallback to Google Places text geocoding only if zero-quota resolver returned null
+      const fallbackGeo = await resolvePlaceLocationAndBounds(
+        placesLib,
+        pinMatch ? `${pinMatch}, India` : `${q}, India`,
+        false
+      );
+      if (fallbackGeo?.center) {
         lastSearchKeyRef.current = '';
         setSearchedPin(pinMatch);
-        setCoords(origin);
-        setLocationLabel(places[0].displayName || q);
+        setCoords(fallbackGeo.center);
+        setLocationLabel(pinMatch ? `PIN ${pinMatch} (${fallbackGeo.label})` : fallbackGeo.label);
         setLoading(false);
       } else {
         setError('Area or PIN code not found. Try a nearby city or district name.');
@@ -384,12 +448,21 @@ export const NearbyMedicalView: React.FC = () => {
     const maxKm = distanceBracket === 'ALL' ? radiusKm + 0.5 : Math.min(radiusKm + 0.5, Number(distanceBracket));
     const q = filterQuery.trim().toLowerCase();
     return filterRetailMedicalsOnly(results).filter((r) => {
-      if (typeof r.distanceKm === 'number' && r.distanceKm > maxKm) return false;
+      const matchesSearchedPin =
+        Boolean(searchedPin) &&
+        (r.pincode === searchedPin || r.address.includes(searchedPin!));
+      if (
+        !(matchesSearchedPin && distanceBracket === 'ALL') &&
+        typeof r.distanceKm === 'number' &&
+        r.distanceKm > maxKm
+      ) {
+        return false;
+      }
       if (!q) return true;
       const hay = `${r.name} ${r.address} ${r.city || ''} ${r.pincode || ''} ${r.phone || ''}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [results, distanceBracket, radiusKm, filterQuery]);
+  }, [results, distanceBracket, radiusKm, filterQuery, searchedPin]);
 
   const unsavedGoogleCount = useMemo(() => {
     return results.filter(
@@ -869,80 +942,255 @@ export const NearbyMedicalView: React.FC = () => {
       ) : (
         <div className={`grid gap-4 items-start ${viewMode === 'split' ? 'grid-cols-1 xl:grid-cols-12' : 'grid-cols-1'}`}>
           {(viewMode === 'map' || viewMode === 'split') && (
-            <div className={`${viewMode === 'split' ? 'xl:col-span-6' : ''} rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[460px] lg:h-[540px] relative`}>
-              <GoogleMap
-                id="nearby-explorer-map"
-                mapId="DEMO_MAP_ID"
-                defaultCenter={coords}
-                defaultZoom={13}
-                gestureHandling="greedy"
-                internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
-                style={{ width: '100%', height: '100%' }}
-              >
-                <MapCircle
-                  mapId="nearby-explorer-map"
-                  center={coords}
-                  radiusMeters={radiusKm * 1000}
-                  editable
-                  draggable
-                  strokeColor="#0D9488"
-                  fillColor="#14B8A6"
-                  fillOpacity={0.1}
-                  onRadiusMetersChange={(meters) => {
-                    const nextKm = Math.max(0.5, Math.min(2000, Math.round((meters / 1000) * 10) / 10));
-                    if (Math.abs(nextKm - radiusKm) >= 0.2) {
-                      applyRadiusKm(nextKm);
+            <div className={`${viewMode === 'split' ? 'xl:col-span-6' : ''} space-y-2.5`}>
+              {/* My Location Control Strip above Map */}
+              <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-rose-600 text-[10px] font-bold text-white shrink-0">
+                    ME
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-slate-900 truncate">
+                      {userLocation
+                        ? `My Location: ${userLocationLabel || `${userLocation.lat.toFixed(4)}, ${userLocation.lng.toFixed(4)}`}`
+                        : `Start Point: ${locationLabel || `${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`}`}
+                    </div>
+                    <div className="text-[10px] text-slate-500 truncate">
+                      {pinMyLocationMode
+                        ? 'Click anywhere on the map below to place your location pin'
+                        : 'Click any store pin or "Show Route" to navigate from your location'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={locating}
+                    onClick={() => detectLocation(false)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                  >
+                    <Crosshair className="w-3 h-3" />
+                    {locating ? 'GPS…' : userLocation ? 'Update GPS' : 'Detect GPS'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPinMyLocationMode((prev) => !prev)}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer ${
+                      pinMyLocationMode
+                        ? 'border-rose-600 bg-rose-600 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                    title="Click on the map to manually set where you are located"
+                  >
+                    <MapPin className="w-3 h-3" />
+                    {pinMyLocationMode ? 'Click Map Now…' : 'Pin on Map'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[440px] lg:h-[510px] relative">
+                <GoogleMap
+                  id="nearby-explorer-map"
+                  mapId="DEMO_MAP_ID"
+                  defaultCenter={coords}
+                  defaultZoom={13}
+                  gestureHandling="greedy"
+                  internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
+                  style={{ width: '100%', height: '100%' }}
+                  onClick={(ev) => {
+                    if (pinMyLocationMode && ev.detail?.latLng) {
+                      void handleSetManualMyLocation({
+                        lat: ev.detail.latLng.lat,
+                        lng: ev.detail.latLng.lng,
+                      });
                     }
                   }}
-                  onCenterChange={(nextCenter) => {
-                    setCoords(nextCenter);
-                    setLocationLabel('Custom Map Circle');
-                  }}
-                />
-                <AdvancedMarker position={coords} title={locationLabel || 'Center'}>
-                  <Pin background="#0F172A" borderColor="#FFFFFF" glyphColor="#FFFFFF" />
-                </AdvancedMarker>
-                {nearbySavedStores.map((s) => (
-                  <AdvancedMarker
-                    key={`saved_${s.medicalId}`}
-                    position={{ lat: s.lat, lng: s.lng }}
-                    title={s.name}
-                    onClick={() => setSelectedPin({ kind: 'SAVED', store: s })}
-                  >
-                    <Pin background="#059669" borderColor="#FFFFFF" glyphColor="#FFFFFF" />
-                  </AdvancedMarker>
-                ))}
-                {filteredResults.map((item) => (
-                  <AdvancedMarker
-                    key={item.placeId}
-                    position={{ lat: item.lat, lng: item.lng }}
-                    title={item.name}
-                    onClick={() => setSelectedPin({ kind: 'DISCOVERED', store: item })}
-                  >
-                    <Pin background="#0D9488" borderColor="#FFFFFF" glyphColor="#FFFFFF" scale={0.9} />
-                  </AdvancedMarker>
-                ))}
+                >
+                  <MapCircle
+                    mapId="nearby-explorer-map"
+                    center={coords}
+                    radiusMeters={radiusKm * 1000}
+                    editable={!pinMyLocationMode}
+                    draggable={!pinMyLocationMode}
+                    clickable={!pinMyLocationMode}
+                    strokeColor="#0D9488"
+                    fillColor="#14B8A6"
+                    fillOpacity={0.1}
+                    onRadiusMetersChange={(meters) => {
+                      const nextKm = Math.max(0.5, Math.min(2000, Math.round((meters / 1000) * 10) / 10));
+                      if (Math.abs(nextKm - radiusKm) >= 0.2) {
+                        applyRadiusKm(nextKm);
+                      }
+                    }}
+                    onCenterChange={(nextCenter) => {
+                      setCoords(nextCenter);
+                      setLocationLabel('Custom Map Circle');
+                    }}
+                  />
 
-                {selectedPin && (
-                  <InfoWindow
-                    position={{ lat: selectedPin.store.lat, lng: selectedPin.store.lng }}
-                    onCloseClick={() => setSelectedPin(null)}
-                  >
-                    <div className="max-w-xs p-1 space-y-1.5 text-xs text-slate-800">
-                      <div className="font-bold text-slate-900">{selectedPin.store.name}</div>
-                      <p className="text-slate-600">{selectedPin.store.address}</p>
-                      {selectedPin.store.phone && (
-                        <div className="font-mono text-slate-700">{selectedPin.store.phone}</div>
-                      )}
-                      {typeof selectedPin.store.distanceKm === 'number' && (
-                        <div className="text-[11px] font-semibold text-teal-700">
-                          {selectedPin.store.distanceKm.toFixed(2)} km away
+                  {activeOrigin && routeTarget && (
+                    <RouteDisplay
+                      mapId="nearby-explorer-map"
+                      origin={activeOrigin}
+                      destination={{ lat: routeTarget.lat, lng: routeTarget.lng }}
+                      onRouteSummary={setRouteSummary}
+                    />
+                  )}
+
+                  {/* Always show distinct YOU marker at activeOrigin (user GPS/pinned spot or active search center) */}
+                  {activeOrigin && (
+                    <AdvancedMarker
+                      position={activeOrigin}
+                      title={userLocation ? `My Location: ${userLocationLabel || 'You Are Here'}` : locationLabel || 'You Are Here'}
+                      zIndex={100}
+                    >
+                      <div className="flex flex-col items-center">
+                        <span className="rounded-md bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-md border border-white whitespace-nowrap">
+                          YOU
+                        </span>
+                        <span className="w-3 h-3 rounded-full bg-rose-600 border-2 border-white shadow -mt-0.5" />
+                      </div>
+                    </AdvancedMarker>
+                  )}
+
+                  {userLocation &&
+                    (Math.abs(coords.lat - userLocation.lat) > 0.0005 ||
+                      Math.abs(coords.lng - userLocation.lng) > 0.0005) && (
+                      <AdvancedMarker position={coords} title={locationLabel || 'Search Area Center'} zIndex={40}>
+                        <Pin background="#0F172A" borderColor="#FFFFFF" glyphColor="#FFFFFF" scale={0.85} />
+                      </AdvancedMarker>
+                    )}
+
+                  {nearbySavedStores.map((s) => (
+                    <AdvancedMarker
+                      key={`saved_${s.medicalId}`}
+                      position={{ lat: s.lat, lng: s.lng }}
+                      title={s.name}
+                      zIndex={55}
+                      onClick={() => selectStoreForRoute({ kind: 'SAVED', store: s })}
+                    >
+                      <Pin background="#059669" borderColor="#FFFFFF" glyphColor="#FFFFFF" />
+                    </AdvancedMarker>
+                  ))}
+                  {filteredResults.map((item) => (
+                    <AdvancedMarker
+                      key={item.placeId}
+                      position={{ lat: item.lat, lng: item.lng }}
+                      title={item.name}
+                      zIndex={50}
+                      onClick={() => selectStoreForRoute({ kind: 'DISCOVERED', store: item })}
+                    >
+                      <Pin background="#0D9488" borderColor="#FFFFFF" glyphColor="#FFFFFF" scale={0.9} />
+                    </AdvancedMarker>
+                  ))}
+
+                  {selectedPin && (
+                    <InfoWindow
+                      position={{ lat: selectedPin.store.lat, lng: selectedPin.store.lng }}
+                      onCloseClick={() => setSelectedPin(null)}
+                    >
+                      <div className="max-w-xs p-1 space-y-2 text-xs text-slate-800">
+                        <div className="font-bold text-slate-900">{selectedPin.store.name}</div>
+                        <p className="text-slate-600">{selectedPin.store.address}</p>
+                        {selectedPin.store.phone && (
+                          <div className="font-mono text-slate-700">{selectedPin.store.phone}</div>
+                        )}
+                        {activeOrigin && (
+                          <div className="text-[11px] font-semibold text-teal-700 tabular-nums">
+                            {routeSummary &&
+                            routeTarget &&
+                            Math.abs(routeTarget.lat - selectedPin.store.lat) < 0.0001
+                              ? `${(routeSummary.distanceMeters / 1000).toFixed(1)} km${
+                                  routeSummary.durationMillis > 0
+                                    ? ` · ~${Math.max(1, Math.round(routeSummary.durationMillis / 60000))} min drive`
+                                    : ''
+                                } from you`
+                              : `${calculateDistanceKm(
+                                  activeOrigin.lat,
+                                  activeOrigin.lng,
+                                  selectedPin.store.lat,
+                                  selectedPin.store.lng
+                                ).toFixed(2)} km from you`}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          <a
+                            href={buildGoogleMapsDirectionsUrl(
+                              selectedPin.store.lat,
+                              selectedPin.store.lng,
+                              selectedPin.store.placeId,
+                              selectedPin.store.name,
+                              activeOrigin
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700"
+                          >
+                            <Navigation className="w-3 h-3" />
+                            Directions from My Location
+                          </a>
                         </div>
+                      </div>
+                    </InfoWindow>
+                  )}
+                </GoogleMap>
+              </div>
+
+              {/* Active Route Strip */}
+              {routeTarget && (
+                <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 truncate">
+                      <Route className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                      <span className="truncate">
+                        {userLocation ? 'My Location' : 'Start'} → {routeTarget.name}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-600">
+                      {routeSummary ? (
+                        <span className="font-mono font-semibold text-blue-900 tabular-nums">
+                          {(routeSummary.distanceMeters / 1000).toFixed(1)} km{' '}
+                          {routeSummary.durationMillis > 0
+                            ? `· ~${Math.max(1, Math.round(routeSummary.durationMillis / 60000))} min drive`
+                            : ''}
+                          {routeSummary.isRoadRoute ? ' (Road route shown on map)' : ' (Direct line shown on map)'}
+                        </span>
+                      ) : (
+                        <span>Calculating route from your location…</span>
                       )}
                     </div>
-                  </InfoWindow>
-                )}
-              </GoogleMap>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <a
+                      href={buildGoogleMapsDirectionsUrl(
+                        routeTarget.lat,
+                        routeTarget.lng,
+                        routeTarget.placeId,
+                        routeTarget.name,
+                        activeOrigin
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                    >
+                      <Navigation className="w-3.5 h-3.5" />
+                      Start Directions
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRouteTarget(null);
+                        setRouteSummary(null);
+                      }}
+                      className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-slate-800 cursor-pointer"
+                      aria-label="Clear route"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -959,8 +1207,19 @@ export const NearbyMedicalView: React.FC = () => {
               ) : (
                 <div className="space-y-3 max-h-[540px] overflow-y-auto pr-1">
                   {/* Saved Workspace Stores Nearby */}
-                  {nearbySavedStores.map((med) => (
-                    <div key={`my_${med.medicalId}`} className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-2">
+                  {nearbySavedStores.map((med) => {
+                    const isRouted =
+                      routeTarget &&
+                      Math.abs(routeTarget.lat - med.lat) < 0.0001 &&
+                      Math.abs(routeTarget.lng - med.lng) < 0.0001;
+                    const distFromUser = activeOrigin
+                      ? calculateDistanceKm(activeOrigin.lat, activeOrigin.lng, med.lat, med.lng)
+                      : med.distanceKm;
+                    return (
+                    <div
+                      key={`my_${med.medicalId}`}
+                      className={`rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-2 ${isRouted ? 'ring-2 ring-blue-500/40' : ''}`}
+                    >
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="text-[11px] font-semibold text-emerald-700">
@@ -968,20 +1227,14 @@ export const NearbyMedicalView: React.FC = () => {
                           </div>
                           <button
                             type="button"
-                            onClick={() => {
-                              if (map) {
-                                map.panTo({ lat: med.lat, lng: med.lng });
-                                map.setZoom(15);
-                              }
-                              setSelectedPin({ kind: 'SAVED', store: med });
-                            }}
+                            onClick={() => selectStoreForRoute({ kind: 'SAVED', store: med })}
                             className="text-left text-sm font-bold text-slate-900 hover:text-teal-700 cursor-pointer"
                           >
                             {med.name}
                           </button>
                         </div>
                         <span className="text-xs font-mono font-semibold text-emerald-800 tabular-nums shrink-0">
-                          {med.distanceKm.toFixed(2)} km
+                          {distFromUser.toFixed(2)} km
                         </span>
                       </div>
                       <p className="text-xs text-slate-600">{med.address}</p>
@@ -993,17 +1246,29 @@ export const NearbyMedicalView: React.FC = () => {
                         >
                           <Phone className="w-3.5 h-3.5" /> {t('call')}
                         </a>
+                        <button
+                          type="button"
+                          onClick={() => selectStoreForRoute({ kind: 'SAVED', store: med })}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${
+                            isRouted
+                              ? 'border-blue-600 bg-blue-600 text-white'
+                              : 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100'
+                          }`}
+                        >
+                          <Route className="w-3.5 h-3.5" /> {isRouted ? 'Routed' : 'Show Route'}
+                        </button>
                         <a
-                          href={med.mapsLink || buildGoogleMapsDirectionsUrl(med.lat, med.lng, med.placeId, med.name)}
+                          href={buildGoogleMapsDirectionsUrl(med.lat, med.lng, med.placeId, med.name, activeOrigin)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
                         >
-                          <Navigation className="w-3.5 h-3.5 text-blue-600" /> {t('navigate')}
+                          <Navigation className="w-3.5 h-3.5 text-blue-600" /> Directions
                         </a>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
 
                   {/* Google Maps Discovered Stores Nearby */}
                   {filteredResults.map((item) => {
@@ -1019,26 +1284,31 @@ export const NearbyMedicalView: React.FC = () => {
                       activeMedicals
                     );
 
+                    const isRouted =
+                      routeTarget &&
+                      Math.abs(routeTarget.lat - item.lat) < 0.0001 &&
+                      Math.abs(routeTarget.lng - item.lng) < 0.0001;
+                    const distFromUser = activeOrigin
+                      ? calculateDistanceKm(activeOrigin.lat, activeOrigin.lng, item.lat, item.lng)
+                      : item.distanceKm;
+
                     return (
-                      <div key={item.placeId} className="rounded-xl border border-slate-200 bg-white p-4 flex flex-col justify-between gap-2.5">
+                      <div
+                        key={item.placeId}
+                        className={`rounded-xl border border-slate-200 bg-white p-4 flex flex-col justify-between gap-2.5 ${isRouted ? 'ring-2 ring-blue-500/40 bg-blue-50/20' : ''}`}
+                      >
                         <div className="space-y-1">
                           <div className="flex items-start justify-between gap-2">
                             <button
                               type="button"
-                              onClick={() => {
-                                if (map) {
-                                  map.panTo({ lat: item.lat, lng: item.lng });
-                                  map.setZoom(15);
-                                }
-                                setSelectedPin({ kind: 'DISCOVERED', store: item });
-                              }}
+                              onClick={() => selectStoreForRoute({ kind: 'DISCOVERED', store: item })}
                               className="text-left text-sm font-bold text-slate-900 hover:text-teal-700 cursor-pointer"
                             >
                               {item.name}
                             </button>
-                            {typeof item.distanceKm === 'number' && (
+                            {typeof distFromUser === 'number' && (
                               <span className="text-xs font-mono font-semibold text-teal-700 tabular-nums whitespace-nowrap shrink-0">
-                                {item.distanceKm.toFixed(2)} km
+                                {distFromUser.toFixed(2)} km
                               </span>
                             )}
                           </div>
@@ -1064,13 +1334,24 @@ export const NearbyMedicalView: React.FC = () => {
                               <Phone className="w-3.5 h-3.5 text-teal-600" /> {t('call')}
                             </a>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => selectStoreForRoute({ kind: 'DISCOVERED', store: item })}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${
+                              isRouted
+                                ? 'border-blue-600 bg-blue-600 text-white'
+                                : 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100'
+                            }`}
+                          >
+                            <Route className="w-3.5 h-3.5" /> {isRouted ? 'Routed' : 'Show Route'}
+                          </button>
                           <a
-                            href={item.mapsUri || buildGoogleMapsDirectionsUrl(item.lat, item.lng, item.placeId, item.name)}
+                            href={buildGoogleMapsDirectionsUrl(item.lat, item.lng, item.placeId, item.name, activeOrigin)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                           >
-                            <Navigation className="w-3.5 h-3.5 text-blue-600" /> {t('navigate')}
+                            <Navigation className="w-3.5 h-3.5 text-blue-600" /> Directions
                           </a>
                           {existingDup ? (
                             <span className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">

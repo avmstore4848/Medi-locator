@@ -102,6 +102,7 @@ export const TRANSLATIONS: Record<AppLanguage, Dict> = {
     exportPincodesExcel: 'PIN List Excel',
     loadingPincodes: 'Loading All-India PIN codes…',
     deepScanPin: 'Deep Scan PIN',
+    navDistrictMap: 'District Boundary Map',
   },
   gu: {
     appTitle: 'મેડી લોકેટર (MEDI LOCATOR)',
@@ -196,6 +197,7 @@ export const TRANSLATIONS: Record<AppLanguage, Dict> = {
     exportPincodesExcel: 'પિનકોડ લિસ્ટ Excel',
     loadingPincodes: 'ભારતના પિનકોડ લોડ થઈ રહ્યા છે…',
     deepScanPin: 'PIN ડીપ સ્કેન',
+    navDistrictMap: 'જિલ્લા બોર્ડર મેપ',
   },
   hi: {
     appTitle: 'मेडी लोकेटर (MEDI LOCATOR)',
@@ -290,5 +292,6 @@ export const TRANSLATIONS: Record<AppLanguage, Dict> = {
     exportPincodesExcel: 'पिनकोड सूची Excel',
     loadingPincodes: 'ऑल इंडिया पिनकोड लोड हो रहे हैं…',
     deepScanPin: 'PIN डीप स्कैन',
+    navDistrictMap: 'जिला बॉर्डर मैप',
   },
 };
