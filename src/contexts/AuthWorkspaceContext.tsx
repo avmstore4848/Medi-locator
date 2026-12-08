@@ -566,12 +566,17 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         const profile = await bootstrapUserAndWorkspace(user);
         setUserProfile(profile);
-      } catch (err) {
+      } catch (err: any) {
         if (isFirestoreQuotaError(err)) {
           triggerFirestoreQuotaEventIfNeeded(err);
           setUserProfile(hydrateQuotaFallback(user));
         } else {
-          console.error(err);
+          const msg = String(err?.code || err?.message || '').toLowerCase();
+          if (msg.includes('unavailable') || msg.includes('offline') || msg.includes('network')) {
+            setUserProfile(hydrateQuotaFallback(user));
+          } else {
+            console.error(err);
+          }
         }
       } finally {
         setAuthReady(true);

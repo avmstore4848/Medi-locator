@@ -1,18 +1,23 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
+  getRedirectResult,
   sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   updateProfile,
 } from 'firebase/auth';
 import {
   AlertCircle,
   BookOpen,
   Building2,
+  Check,
   CheckCircle2,
+  Copy,
   Download,
+  ExternalLink,
   Globe2,
   Lock,
   Mail,
@@ -22,6 +27,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { auth } from '../lib/firebase';
 import { useAuthWorkspace } from '../contexts/AuthWorkspaceContext';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -47,6 +53,8 @@ export const AuthScreen: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [showEmailProviderGuide, setShowEmailProviderGuide] = useState(false);
+  const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [sopModalOpen, setSopModalOpen] = useState(false);
@@ -55,14 +63,102 @@ export const AuthScreen: React.FC = () => {
   const gujaratDistricts = GUJARAT_DISTRICTS_HIERARCHY.length;
   const gujaratTalukas = GUJARAT_DISTRICTS_HIERARCHY.reduce((sum, d) => sum + d.talukas.length, 0);
 
+  const formatFriendlyAuthError = (err: any): string | null => {
+    const code = String(err?.code || '');
+    if (
+      code === 'auth/popup-closed-by-user' ||
+      code === 'auth/cancelled-popup-request' ||
+      code === 'auth/user-cancelled'
+    ) {
+      return null;
+    }
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      setUnauthorizedDomain(host);
+      return lang === 'gu'
+        ? `આ ડોમેન (${host}) હજુ Firebase Authorized Domains માં ઉમેરાયેલ નથી. નીચે આપેલ "Copy Domain" અને "Firebase Settings" બટનથી ૧૦ સેકન્ડમાં ઉમેરો.`
+        : `This domain (${host}) is not added to Firebase Authorized Domains yet. Use the quick buttons below to allow it in 10 seconds.`;
+    }
+    if (code === 'auth/network-request-failed') {
+      return lang === 'gu'
+        ? 'ઇન્ટરનેટ કનેક્શન નથી અથવા નબળું છે. નેટવર્ક ચેક કરીને ફરી ક્લિક કરો.'
+        : 'Network error. Check your internet connection and try again.';
+    }
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+      return lang === 'gu'
+        ? 'ઈમેઈલ અથવા પાસવર્ડ ખોટો છે.'
+        : 'Incorrect email or password.';
+    }
+    if (code === 'auth/email-already-in-use') {
+      return lang === 'gu'
+        ? 'આ ઈમેઈલ પહેલેથી રજિસ્ટર છે. Sign In કરો અથવા Google થી લોગિન કરો.'
+        : 'This email is already registered. Please Sign In or continue with Google.';
+    }
+    if (code === 'auth/too-many-requests') {
+      return lang === 'gu'
+        ? 'ઘણા પ્રયાસો થયા છે. થોડી સેકન્ડ પછી ફરી પ્રયાસ કરો અથવા Google થી લોગિન કરો.'
+        : 'Too many attempts. Please wait a moment or use Continue with Google.';
+    }
+    if (code === 'auth/operation-not-allowed') {
+      setShowEmailProviderGuide(true);
+      return 'Email/Password sign-in is not enabled in Firebase Console yet. Use Continue with Google below or enable Email/Password.';
+    }
+    return err?.message || 'Sign-in could not be completed. Please try again.';
+  };
+
+  useEffect(() => {
+    let active = true;
+    getRedirectResult(auth).catch((err) => {
+      if (!active) return;
+      const msg = formatFriendlyAuthError(err);
+      if (msg) setError(msg);
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleGoogleSignIn = async () => {
     setBusy(true);
     setError(null);
+    setUnauthorizedDomain(null);
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+
+    const isAndroidWebView =
+      typeof navigator !== 'undefined' && /\bwv\b|; wv\)/i.test(navigator.userAgent);
+    const isStandaloneApp =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(display-mode: standalone)').matches ||
+        (window.navigator as { standalone?: boolean }).standalone === true);
+
     try {
-      const provider = new GoogleAuthProvider();
+      if (isAndroidWebView) {
+        await signInWithRedirect(auth, provider);
+        return;
+      }
       await signInWithPopup(auth, provider);
     } catch (err: any) {
-      setError(err?.message || 'Google sign-in failed.');
+      const code = String(err?.code || '');
+      const shouldFallbackToRedirect =
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        code === 'auth/web-storage-unsupported' ||
+        (isStandaloneApp && (code === 'auth/popup-closed-by-user' || code === 'auth/internal-error'));
+
+      if (shouldFallbackToRedirect) {
+        try {
+          await signInWithRedirect(auth, provider);
+          return;
+        } catch (redirErr: any) {
+          const msg = formatFriendlyAuthError(redirErr);
+          if (msg) setError(msg);
+        }
+      } else {
+        const msg = formatFriendlyAuthError(err);
+        if (msg) setError(msg);
+      }
     } finally {
       setBusy(false);
     }
@@ -74,6 +170,7 @@ export const AuthScreen: React.FC = () => {
     setError(null);
     setInfo(null);
     setShowEmailProviderGuide(false);
+    setUnauthorizedDomain(null);
 
     try {
       if (mode === 'register') {
@@ -100,14 +197,8 @@ export const AuthScreen: React.FC = () => {
         await signInWithEmailAndPassword(auth, email.trim(), password);
       }
     } catch (err: any) {
-      if (err?.code === 'auth/operation-not-allowed') {
-        setShowEmailProviderGuide(true);
-        setError(
-          'Email/Password sign-in provider is not yet enabled in Firebase Console. You can sign in instantly with Google or enable Email/Password below.'
-        );
-      } else {
-        setError(err?.message || 'Authentication failed.');
-      }
+      const msg = formatFriendlyAuthError(err);
+      if (msg) setError(msg);
     } finally {
       setBusy(false);
     }
@@ -407,6 +498,7 @@ export const AuthScreen: React.FC = () => {
                       <input
                         type="text"
                         required
+                        autoComplete="name"
                         value={displayName}
                         onChange={(e) => setDisplayName(e.target.value)}
                         placeholder="e.g. Rajesh Patel"
@@ -417,6 +509,7 @@ export const AuthScreen: React.FC = () => {
                       <label className="block text-xs font-medium text-slate-700 mb-1">{t('phoneOptional')}</label>
                       <input
                         type="tel"
+                        autoComplete="tel"
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
                         placeholder="+91 98765 43210"
@@ -429,6 +522,7 @@ export const AuthScreen: React.FC = () => {
                     <input
                       type="text"
                       required
+                      autoComplete="organization"
                       value={businessName}
                       onChange={(e) => setBusinessName(e.target.value)}
                       placeholder="e.g. Patel Pharma Distribution"
@@ -443,6 +537,7 @@ export const AuthScreen: React.FC = () => {
                 <input
                   type="email"
                   required
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@company.in"
@@ -455,6 +550,7 @@ export const AuthScreen: React.FC = () => {
                 <input
                   type="password"
                   required
+                  autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Minimum 6 characters"
@@ -466,6 +562,48 @@ export const AuthScreen: React.FC = () => {
                 <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{error}</span>
+                </div>
+              )}
+
+              {unauthorizedDomain && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 space-y-2">
+                  <p className="font-semibold">
+                    {lang === 'gu'
+                      ? 'Firebase ડોમેન પરમિશન (૧ વખતનું સેટઅપ):'
+                      : 'One-Time Firebase Domain Setup:'}
+                  </p>
+                  <p className="text-[11px] text-amber-900 leading-relaxed">
+                    {lang === 'gu'
+                      ? `તમારું આ Vercel / App ડોમેન (${unauthorizedDomain}) Firebase Authentication → Settings → Authorized domains માં Add કરો, પછી તરત જ અહીં સીધું લોગિન થઈ જશે.`
+                      : `Add "${unauthorizedDomain}" in Firebase Console → Authentication → Settings → Authorized domains, then tap Continue with Google again.`}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(unauthorizedDomain);
+                          setCopiedDomain(true);
+                          setTimeout(() => setCopiedDomain(false), 2000);
+                        } catch {
+                          // ignore clipboard fail
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-950 hover:bg-amber-100 cursor-pointer"
+                    >
+                      {copiedDomain ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                      {copiedDomain ? 'Copied!' : `Copy: ${unauthorizedDomain}`}
+                    </button>
+                    <a
+                      href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-md bg-amber-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      Open Firebase Settings
+                    </a>
+                  </div>
                 </div>
               )}
 
