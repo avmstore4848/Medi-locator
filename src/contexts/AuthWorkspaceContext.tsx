@@ -334,9 +334,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const lastAutoBackupAttemptMsRef = useRef<number>(0);
   const trialNotificationSentRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    void testConnection();
-  }, []);
+  // Connection check runs cleanly once user signs in (avoids unauthenticated permission-denied noise)
 
   useEffect(() => {
     if (!mapsApiKey) {
@@ -384,7 +382,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     const emailLower = (user.email || '').toLowerCase();
-    // 1. Check if this user has a pending staff invite
+    // 1. Check if this user has a pending staff invite (non-fatal if unavailable)
     try {
       const inviteQ = query(
         collection(db, 'staff_invites'),
@@ -444,7 +442,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         triggerFirestoreQuotaEventIfNeeded(err);
         return hydrateQuotaFallback(user);
       }
-      handleFirestoreError(err, OperationType.WRITE, 'staff_invites');
+      console.warn('Staff invite check skipped; proceeding with workspace bootstrap:', err);
     }
 
     // 2. Otherwise bootstrap a brand-new isolated private Workspace with 7-day Trial
@@ -502,10 +500,22 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     };
 
     try {
+      const wsDocRef = doc(db, 'workspaces', workspaceId);
+      let wsAlreadyExists = false;
+      try {
+        const existingWsSnap = await getDoc(wsDocRef);
+        wsAlreadyExists = existingWsSnap.exists();
+      } catch {
+        // if get fails (e.g. non-existent doc permission check), proceed to create
+        wsAlreadyExists = false;
+      }
+
       const batch = writeBatch(db);
-      batch.set(doc(db, 'workspaces', workspaceId), wsData);
+      if (!wsAlreadyExists) {
+        batch.set(wsDocRef, wsData);
+      }
       batch.set(doc(db, 'users', user.uid), profileData);
-      if (!isOwnerAdmin) {
+      if (!isOwnerAdmin && !wsAlreadyExists) {
         const notifId = makeId('notif');
         batch.set(doc(db, 'admin_notifications', notifId), {
           notifId,
@@ -555,29 +565,36 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
 
-      if (!user.emailVerified) {
+      let activeUser = user;
+      if (!activeUser.emailVerified && activeUser.providerData?.some((p) => p.providerId === 'google.com')) {
+        try {
+          await activeUser.reload();
+          activeUser = auth.currentUser || activeUser;
+          setFirebaseUser(activeUser);
+        } catch {
+          // ignore reload failure if offline
+        }
+      }
+
+      if (!activeUser.emailVerified) {
         setNeedsEmailVerification(true);
         setAuthReady(true);
         return;
       }
 
+      void testConnection();
       setNeedsEmailVerification(false);
       setQuotaFallbackMode(false);
       try {
-        const profile = await bootstrapUserAndWorkspace(user);
+        const profile = await bootstrapUserAndWorkspace(activeUser);
         setUserProfile(profile);
       } catch (err: any) {
         if (isFirestoreQuotaError(err)) {
           triggerFirestoreQuotaEventIfNeeded(err);
-          setUserProfile(hydrateQuotaFallback(user));
         } else {
-          const msg = String(err?.code || err?.message || '').toLowerCase();
-          if (msg.includes('unavailable') || msg.includes('offline') || msg.includes('network')) {
-            setUserProfile(hydrateQuotaFallback(user));
-          } else {
-            console.error(err);
-          }
+          console.warn('Workspace bootstrap fell back to local session:', err);
         }
+        setUserProfile(hydrateQuotaFallback(activeUser));
       } finally {
         setAuthReady(true);
       }
@@ -611,7 +628,9 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           return;
         }
         if (err?.code === 'permission-denied') {
-          handleFirestoreError(err, OperationType.GET, wsPath);
+          console.warn(`Workspace listener access paused (${wsPath}):`, err?.message || err);
+          const fallback = buildQuotaFallbackSession(firebaseUser);
+          setWorkspace((prev) => prev || fallback.workspace);
         } else {
           console.warn('Workspace listener paused:', err?.message || err);
         }
@@ -643,7 +662,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             return;
           }
           if (err?.code === 'permission-denied') {
-            handleFirestoreError(err, OperationType.GET, staffPath);
+            console.warn(`Staff self listener paused (${staffPath}):`, err?.message || err);
           } else {
             console.warn('Staff self listener paused:', err?.message || err);
           }

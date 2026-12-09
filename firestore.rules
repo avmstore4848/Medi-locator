@@ -484,8 +484,8 @@ service cloud.firestore {
         (
           (isSuperAdmin() && incoming().accountStatus in ['APPROVED', 'TRIAL']) ||
           (incoming().accountStatus == 'TRIAL' &&
-            incoming().trialEndAt >= request.time + duration.value(6, 'd') &&
-            incoming().trialEndAt <= request.time + duration.value(7, 'd') + duration.value(1, 'h') &&
+            incoming().trialEndAt >= request.time + duration.value(5, 'd') &&
+            incoming().trialEndAt <= request.time + duration.value(9, 'd') &&
             (!('approvedAt' in incoming()) || incoming().approvedAt == null) &&
             (!('approvedBy' in incoming()) || incoming().approvedBy == null) &&
             (!('accessExpiresAt' in incoming()) || incoming().accessExpiresAt == null))

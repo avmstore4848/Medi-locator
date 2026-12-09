@@ -44,16 +44,19 @@ export const AuthScreen: React.FC = () => {
   const { lang, setLang, t } = useLanguage();
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [showEmailForm, setShowEmailForm] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resolvingRedirect, setResolvingRedirect] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [showEmailProviderGuide, setShowEmailProviderGuide] = useState(false);
   const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
+  const [webViewDetected, setWebViewDetected] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
 
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
@@ -63,8 +66,17 @@ export const AuthScreen: React.FC = () => {
   const gujaratDistricts = GUJARAT_DISTRICTS_HIERARCHY.length;
   const gujaratTalukas = GUJARAT_DISTRICTS_HIERARCHY.reduce((sum, d) => sum + d.talukas.length, 0);
 
+  const isAndroidWebView =
+    typeof navigator !== 'undefined' && /\bwv\b|; wv\)/i.test(navigator.userAgent);
+
+  const chromeIntentUrl =
+    typeof window !== 'undefined'
+      ? `intent://${window.location.host}${window.location.pathname}${window.location.search}#Intent;scheme=${window.location.protocol.replace(':', '')};package=com.android.chrome;end`
+      : '#';
+
   const formatFriendlyAuthError = (err: any): string | null => {
     const code = String(err?.code || '');
+    const rawMsg = String(err?.message || '');
     if (
       code === 'auth/popup-closed-by-user' ||
       code === 'auth/cancelled-popup-request' ||
@@ -72,47 +84,59 @@ export const AuthScreen: React.FC = () => {
     ) {
       return null;
     }
-    if (code === 'auth/unauthorized-domain') {
+    if (code === 'auth/unauthorized-domain' || rawMsg.includes('unauthorized-domain')) {
       const host = typeof window !== 'undefined' ? window.location.hostname : '';
       setUnauthorizedDomain(host);
       return lang === 'gu'
-        ? `આ ડોમેન (${host}) હજુ Firebase Authorized Domains માં ઉમેરાયેલ નથી. નીચે આપેલ "Copy Domain" અને "Firebase Settings" બટનથી ૧૦ સેકન્ડમાં ઉમેરો.`
-        : `This domain (${host}) is not added to Firebase Authorized Domains yet. Use the quick buttons below to allow it in 10 seconds.`;
+        ? `આ ડોમેન (${host}) Firebase Authorized Domains માં હજુ ઉમેરાયેલ નથી. નીચે આપેલા "Copy" અને "Open Firebase Settings" બટનથી ૧૦ સેકન્ડમાં ઉમેરો.`
+        : `This app domain (${host}) needs to be added once to Firebase Authorized Domains. Use the Copy & Open Firebase Settings buttons below.`;
     }
     if (code === 'auth/network-request-failed') {
       return lang === 'gu'
         ? 'ઇન્ટરનેટ કનેક્શન નથી અથવા નબળું છે. નેટવર્ક ચેક કરીને ફરી ક્લિક કરો.'
-        : 'Network error. Check your internet connection and try again.';
+        : 'Network error while contacting Google Sign-In. Please check your internet connection and tap again.';
+    }
+    if (code === 'auth/web-storage-unsupported' || code === 'auth/missing-or-invalid-nonce') {
+      return lang === 'gu'
+        ? 'આ બ્રાઉઝર/WebView માં Cookies અથવા Storage બંધ છે. કૃપા કરીને Google Chrome માં ખોલીને લોગિન કરો.'
+        : 'Browser cookies/storage are blocked in this WebView. Tap "Open in Chrome" or enable cookies and try again.';
     }
     if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
       return lang === 'gu'
-        ? 'ઈમેઈલ અથવા પાસવર્ડ ખોટો છે.'
-        : 'Incorrect email or password.';
+        ? 'ઈમેઈલ અથવા પાસવર્ડ ખોટો છે. ઉપરના "Continue with Google" બટનથી સીધું લોગિન કરો.'
+        : 'Incorrect email or password. Use "Continue with Google" above for instant Gmail sign-in.';
     }
     if (code === 'auth/email-already-in-use') {
       return lang === 'gu'
-        ? 'આ ઈમેઈલ પહેલેથી રજિસ્ટર છે. Sign In કરો અથવા Google થી લોગિન કરો.'
-        : 'This email is already registered. Please Sign In or continue with Google.';
+        ? 'આ ઈમેઈલ પહેલેથી રજિસ્ટર છે. ઉપર "Continue with Google" થી સીધું લોગિન કરો.'
+        : 'This email is already registered. Tap "Continue with Google" above to sign in.';
     }
     if (code === 'auth/too-many-requests') {
       return lang === 'gu'
         ? 'ઘણા પ્રયાસો થયા છે. થોડી સેકન્ડ પછી ફરી પ્રયાસ કરો અથવા Google થી લોગિન કરો.'
-        : 'Too many attempts. Please wait a moment or use Continue with Google.';
+        : 'Too many attempts. Please wait a moment and tap Continue with Google.';
     }
     if (code === 'auth/operation-not-allowed') {
       setShowEmailProviderGuide(true);
-      return 'Email/Password sign-in is not enabled in Firebase Console yet. Use Continue with Google below or enable Email/Password.';
+      return 'Email/Password sign-in is disabled in Firebase Console. Tap "Continue with Google" above for instant 1-tap Gmail login.';
     }
-    return err?.message || 'Sign-in could not be completed. Please try again.';
+    if (code === 'auth/internal-error') {
+      return 'Sign-in window could not complete in this container. Please tap Continue with Google again or open in Chrome.';
+    }
+    return rawMsg || 'Sign-in could not be completed. Please try again.';
   };
 
   useEffect(() => {
     let active = true;
-    getRedirectResult(auth).catch((err) => {
-      if (!active) return;
-      const msg = formatFriendlyAuthError(err);
-      if (msg) setError(msg);
-    });
+    getRedirectResult(auth)
+      .catch((err) => {
+        if (!active) return;
+        const msg = formatFriendlyAuthError(err);
+        if (msg) setError(msg);
+      })
+      .finally(() => {
+        if (active) setResolvingRedirect(false);
+      });
     return () => {
       active = false;
     };
@@ -122,19 +146,23 @@ export const AuthScreen: React.FC = () => {
   const handleGoogleSignIn = async () => {
     setBusy(true);
     setError(null);
+    setInfo(null);
     setUnauthorizedDomain(null);
+    setWebViewDetected(false);
+
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
 
-    const isAndroidWebView =
-      typeof navigator !== 'undefined' && /\bwv\b|; wv\)/i.test(navigator.userAgent);
     const isStandaloneApp =
       typeof window !== 'undefined' &&
       (window.matchMedia?.('(display-mode: standalone)').matches ||
         (window.navigator as { standalone?: boolean }).standalone === true);
 
+    let redirecting = false;
     try {
       if (isAndroidWebView) {
+        setWebViewDetected(true);
+        redirecting = true;
         await signInWithRedirect(auth, provider);
         return;
       }
@@ -149,9 +177,11 @@ export const AuthScreen: React.FC = () => {
 
       if (shouldFallbackToRedirect) {
         try {
+          redirecting = true;
           await signInWithRedirect(auth, provider);
           return;
         } catch (redirErr: any) {
+          redirecting = false;
           const msg = formatFriendlyAuthError(redirErr);
           if (msg) setError(msg);
         }
@@ -160,7 +190,9 @@ export const AuthScreen: React.FC = () => {
         if (msg) setError(msg);
       }
     } finally {
-      setBusy(false);
+      if (!redirecting) {
+        setBusy(false);
+      }
     }
   };
 
@@ -458,222 +490,286 @@ export const AuthScreen: React.FC = () => {
             </div>
           </div>
 
-          {/* Right Sign-In / Registration Card */}
+          {/* Right Sign-In Card — Primary 1-Tap Gmail Login */}
           <div className="lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-6 md:p-8 flex flex-col justify-center shadow-xs">
-            <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('login');
-                  setError(null);
-                  setInfo(null);
-                }}
-                className={`flex-1 rounded-md py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                  mode === 'login' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {t('signIn')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('register');
-                  setError(null);
-                  setInfo(null);
-                }}
-                className={`flex-1 rounded-md py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                  mode === 'register' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {t('registerTrial')}
-              </button>
-            </div>
-
-            <form onSubmit={handleEmailAuth} className="mt-5 space-y-4">
-              {mode === 'register' && (
-                <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">{t('fullName')}</label>
-                      <input
-                        type="text"
-                        required
-                        autoComplete="name"
-                        value={displayName}
-                        onChange={(e) => setDisplayName(e.target.value)}
-                        placeholder="e.g. Rajesh Patel"
-                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">{t('phoneOptional')}</label>
-                      <input
-                        type="tel"
-                        autoComplete="tel"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder="+91 98765 43210"
-                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">{t('businessName')}</label>
-                    <input
-                      type="text"
-                      required
-                      autoComplete="organization"
-                      value={businessName}
-                      onChange={(e) => setBusinessName(e.target.value)}
-                      placeholder="e.g. Patel Pharma Distribution"
-                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
-                    />
-                  </div>
-                </>
-              )}
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">{t('emailAddress')}</label>
-                <input
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@company.in"
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">{t('password')}</label>
-                <input
-                  type="password"
-                  required
-                  autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
-                />
-              </div>
-
-              {error && (
-                <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{error}</span>
-                </div>
-              )}
-
-              {unauthorizedDomain && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 space-y-2">
-                  <p className="font-semibold">
-                    {lang === 'gu'
-                      ? 'Firebase ડોમેન પરમિશન (૧ વખતનું સેટઅપ):'
-                      : 'One-Time Firebase Domain Setup:'}
-                  </p>
-                  <p className="text-[11px] text-amber-900 leading-relaxed">
-                    {lang === 'gu'
-                      ? `તમારું આ Vercel / App ડોમેન (${unauthorizedDomain}) Firebase Authentication → Settings → Authorized domains માં Add કરો, પછી તરત જ અહીં સીધું લોગિન થઈ જશે.`
-                      : `Add "${unauthorizedDomain}" in Firebase Console → Authentication → Settings → Authorized domains, then tap Continue with Google again.`}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(unauthorizedDomain);
-                          setCopiedDomain(true);
-                          setTimeout(() => setCopiedDomain(false), 2000);
-                        } catch {
-                          // ignore clipboard fail
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-950 hover:bg-amber-100 cursor-pointer"
-                    >
-                      {copiedDomain ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                      {copiedDomain ? 'Copied!' : `Copy: ${unauthorizedDomain}`}
-                    </button>
-                    <a
-                      href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-md bg-amber-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      Open Firebase Settings
-                    </a>
-                  </div>
-                </div>
-              )}
-
-              {showEmailProviderGuide && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
-                  <p className="font-semibold">Firebase Console Setup Note:</p>
-                  <p>
-                    Open Firebase Console → Authentication → Sign-in method → Enable <strong>Email/Password</strong>, then retry registration. Or continue immediately using Google Sign-In below.
-                  </p>
-                </div>
-              )}
-
-              {info && (
-                <div className="rounded-lg border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs text-teal-800">
-                  {info}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-teal-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50 transition-colors cursor-pointer"
-              >
-                {mode === 'register' ? <UserPlus className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
-                {busy ? 'Please wait...' : mode === 'register' ? t('createWorkspaceBtn') : t('signInBtn')}
-              </button>
-            </form>
-
-            <div className="my-5 flex items-center gap-3">
-              <div className="h-px flex-1 bg-slate-200" />
-              <span className="text-xs text-slate-400">{t('orContinueWith')}</span>
-              <div className="h-px flex-1 bg-slate-200" />
+            <div className="space-y-1.5">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-teal-700">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                {lang === 'gu'
+                  ? '૧-ક્લિક Gmail લોગિન'
+                  : lang === 'hi'
+                    ? '1-क्लिक Gmail लॉगिन'
+                    : '1-Tap Instant Access'}
+              </span>
+              <h2 className="text-xl font-bold text-slate-900 tracking-tight">
+                {lang === 'gu'
+                  ? 'તમારા Gmail થી સીધા એપમાં પ્રવેશો'
+                  : lang === 'hi'
+                    ? 'अपने Gmail से सीधे ऐप में प्रवेश करें'
+                    : 'Enter Directly with Your Gmail'}
+              </h2>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                {lang === 'gu'
+                  ? 'કોઈ અલગ પાસવર્ડ કે રજિસ્ટ્રેશન ફોર્મની જરૂર નથી — ફક્ત તમારા Google / Gmail પર ટિક કરો અને એપ તરત ચાલુ થશે.'
+                  : lang === 'hi'
+                    ? 'किसी पासवर्ड या रजिस्ट्रेशन फॉर्म की ज़रूरत नहीं — बस अपना Gmail चुनें और ऐप तुरंत शुरू हो जाएगी।'
+                    : 'No password or setup form needed — tap your Google / Gmail account below to launch your private workspace immediately.'}
+              </p>
             </div>
 
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || resolvingRedirect}
               onClick={() => void handleGoogleSignIn()}
-              className="w-full inline-flex items-center justify-center gap-2.5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
+              className="mt-5 w-full inline-flex items-center justify-center gap-3 rounded-xl bg-slate-900 px-5 py-3.5 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-60 transition-colors cursor-pointer shadow-xs"
             >
-              <svg className="w-4 h-4" viewBox="0 0 24 24">
-                <path
-                  fill="#4285F4"
-                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
-                />
-              </svg>
-              {t('continueGoogle')}
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white shrink-0">
+                <svg className="w-4 h-4" viewBox="0 0 24 24">
+                  <path
+                    fill="#4285F4"
+                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
+                  />
+                </svg>
+              </span>
+              <span>
+                {resolvingRedirect
+                  ? 'Checking sign-in session…'
+                  : busy
+                    ? 'Connecting to Google…'
+                    : t('continueGoogle')}
+              </span>
             </button>
 
-            <div className="mt-5 rounded-lg border border-slate-100 bg-slate-50 px-3.5 py-2.5 flex items-center gap-2 text-[11px] text-slate-600">
+            {error && (
+              <div className="mt-4 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            {(isAndroidWebView || webViewDetected) && (
+              <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-950 space-y-2">
+                <p className="font-semibold">Android App Browser Notice</p>
+                <p className="text-[11px] text-sky-900 leading-relaxed">
+                  Google blocks sign-in inside embedded Android WebViews. If Google Sign-In does not open, tap below to open directly in Google Chrome (or install via Chrome → Install App).
+                </p>
+                <a
+                  href={chromeIntentUrl}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-sky-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-800"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Open in Chrome to Sign In
+                </a>
+              </div>
+            )}
+
+            {unauthorizedDomain && (
+              <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 space-y-2">
+                <p className="font-semibold">
+                  {lang === 'gu'
+                    ? 'Firebase ડોમેન પરમિશન (૧ વખતનું સેટઅપ):'
+                    : 'One-Time Firebase Domain Authorization:'}
+                </p>
+                <p className="text-[11px] text-amber-900 leading-relaxed">
+                  {lang === 'gu'
+                    ? `તમારું આ Vercel / App ડોમેન (${unauthorizedDomain}) Firebase Authentication → Settings → Authorized domains માં Add કરો, પછી તરત જ અહીં સીધું લોગિન થઈ જશે.`
+                    : `Google requires custom/Vercel domains ("${unauthorizedDomain}") to be listed once in Firebase Console → Authentication → Settings → Authorized domains.`}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(unauthorizedDomain);
+                        setCopiedDomain(true);
+                        setTimeout(() => setCopiedDomain(false), 2000);
+                      } catch {
+                        // ignore clipboard fail
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-950 hover:bg-amber-100 cursor-pointer"
+                  >
+                    {copiedDomain ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                    {copiedDomain ? 'Copied!' : `Copy: ${unauthorizedDomain}`}
+                  </button>
+                  <a
+                    href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md bg-amber-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    Open Firebase Settings
+                  </a>
+                </div>
+              </div>
+            )}
+
+            {info && (
+              <div className="mt-3 rounded-lg border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs text-teal-800">
+                {info}
+              </div>
+            )}
+
+            <div className="mt-4 rounded-lg border border-slate-100 bg-slate-50 px-3.5 py-2.5 flex items-center gap-2 text-[11px] text-slate-600">
               <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
               <span>
                 {lang === 'gu'
-                  ? 'દરેક એકાઉન્ટને ૭ દિવસની ફ્રી ટ્રાયલ અને પ્રાઈવેટ ક્લાઉડ બેકઅપ મળે છે.'
+                  ? 'દરેક Gmail એકાઉન્ટને ૭ દિવસની ફ્રી ટ્રાયલ અને પ્રાઈવેટ ક્લાઉડ બેકઅપ તરત મળે છે.'
                   : lang === 'hi'
-                    ? 'प्रत्येक खाते को 7 दिन का फ्री ट्रायल और प्राइवेट क्लाउड बैकअप मिलता है।'
-                    : 'Includes a 7-day full-feature trial & private cloud backups.'}
+                    ? 'प्रत्येक Gmail खाते को 7 दिन का फ्री ट्रायल और प्राइवेट क्लाउड बैकअप तुरंत मिलता है।'
+                    : 'Every Gmail account gets instant workspace access & private cloud backups.'}
               </span>
+            </div>
+
+            {/* Optional Staff / Email-Password Section */}
+            <div className="mt-5 pt-4 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowEmailForm((prev) => !prev);
+                  setError(null);
+                  setInfo(null);
+                }}
+                className="w-full text-center text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                {showEmailForm
+                  ? 'Hide Email & Password Sign-In ▲'
+                  : 'Staff or Email / Password Sign-In (Optional) ▼'}
+              </button>
+
+              {showEmailForm && (
+                <div className="mt-4">
+                  <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('login');
+                        setError(null);
+                        setInfo(null);
+                      }}
+                      className={`flex-1 rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                        mode === 'login' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {t('signIn')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('register');
+                        setError(null);
+                        setInfo(null);
+                      }}
+                      className={`flex-1 rounded-md py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                        mode === 'register' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {t('registerTrial')}
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleEmailAuth} className="mt-3.5 space-y-3">
+                    {mode === 'register' && (
+                      <>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-xs font-medium text-slate-700 mb-1">{t('fullName')}</label>
+                            <input
+                              type="text"
+                              required
+                              autoComplete="name"
+                              value={displayName}
+                              onChange={(e) => setDisplayName(e.target.value)}
+                              placeholder="e.g. Rajesh Patel"
+                              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-slate-700 mb-1">{t('phoneOptional')}</label>
+                            <input
+                              type="tel"
+                              autoComplete="tel"
+                              value={phone}
+                              onChange={(e) => setPhone(e.target.value)}
+                              placeholder="+91 98765 43210"
+                              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">{t('businessName')}</label>
+                          <input
+                            type="text"
+                            required
+                            autoComplete="organization"
+                            value={businessName}
+                            onChange={(e) => setBusinessName(e.target.value)}
+                            placeholder="e.g. Patel Pharma Distribution"
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">{t('emailAddress')}</label>
+                      <input
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="name@company.in"
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">{t('password')}</label>
+                      <input
+                        type="password"
+                        required
+                        autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Minimum 6 characters"
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+                      />
+                    </div>
+
+                    {showEmailProviderGuide && (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
+                        <p className="font-semibold">Firebase Console Setup Note:</p>
+                        <p>
+                          Email/Password requires enabling the Email/Password provider in Firebase Console → Authentication → Sign-in method. Otherwise simply tap <strong>Continue with Google</strong> above.
+                        </p>
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      {mode === 'register' ? <UserPlus className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+                      {busy ? 'Please wait...' : mode === 'register' ? t('createWorkspaceBtn') : t('signInBtn')}
+                    </button>
+                  </form>
+                </div>
+              )}
             </div>
           </div>
         </div>
