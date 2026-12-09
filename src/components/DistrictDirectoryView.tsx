@@ -57,6 +57,7 @@ import {
   triggerQuotaEventIfNeeded,
 } from '../lib/placesHelpers';
 import { formatFirestoreErrorMessage } from '../lib/firebase';
+import { FreeIndiaMap, FreeMapMarker } from './FreeIndiaMap';
 
 interface DistrictDirectoryViewProps {
   onSelectMedical: (med: MedicalStore) => void;
@@ -130,7 +131,7 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
 
   // Fetch All-India State & District-wise PIN codes from server database (+ live India Post fallback)
   useEffect(() => {
-    if (mode !== 'pincode' || !firebaseUser) return;
+    if (mode !== 'pincode') return;
     let cancelled = false;
     const controller = new AbortController();
 
@@ -138,7 +139,7 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
       setLoadingPincodes(true);
       setPincodeApiError(null);
       try {
-        const token = await firebaseUser.getIdToken();
+        const token = firebaseUser ? await firebaseUser.getIdToken().catch(() => undefined) : undefined;
         const params = new URLSearchParams();
         const qClean = searchQuery.trim();
         const qIsExactPin = /^\d{6}$/.test(qClean);
@@ -150,7 +151,7 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
         params.set('limit', '2500');
 
         const res = await fetch(`/api/pincodes/search?${params.toString()}`, {
-          headers: { Authorization: `Bearer ${token}` },
+          ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
           signal: controller.signal,
         });
         const data = await res.json();
@@ -512,13 +513,46 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
     map.setZoom(targetMapView.zoom);
   }, [map, targetMapView]);
 
+  const freeDirectoryMarkers = useMemo<FreeMapMarker[]>(() => {
+    const savedMarkers: FreeMapMarker[] = scopedSavedStores.map((store) => ({
+      id: `saved_${store.medicalId}`,
+      lat: store.lat,
+      lng: store.lng,
+      title: store.name,
+      color: '#0D9488',
+      subtitle: 'Saved Medical',
+      address: store.address,
+      phone: store.phone,
+      directionsUrl:
+        store.mapsLink ||
+        buildGoogleMapsDirectionsUrl(store.lat, store.lng, store.placeId, store.name),
+      zIndexOffset: 250,
+    }));
+
+    const liveMarkers: FreeMapMarker[] = discovered.map((p) => ({
+      id: `exp_${p.placeId}`,
+      lat: p.lat,
+      lng: p.lng,
+      title: p.name,
+      color: '#2563EB',
+      subtitle: p.pincode ? `Live · PIN ${p.pincode}` : 'Live Map Store',
+      address: p.address,
+      phone: p.phone,
+      directionsUrl:
+        p.mapsUri || buildGoogleMapsDirectionsUrl(p.lat, p.lng, p.placeId, p.name),
+      zIndexOffset: 150,
+    }));
+
+    return [...savedMarkers, ...liveMarkers];
+  }, [scopedSavedStores, discovered]);
+
   const handleStopAreaScan = () => {
     if (scanSignalRef.current) scanSignalRef.current.cancelled = true;
     setScanning(false);
     setScanProgress(null);
   };
 
-  // Live Google Places adaptive deep scan for State / District / Taluka / City / Village / Pincode
+  // Live adaptive deep scan (Google Places with automatic OpenStreetMap fallback) for State / District / Taluka / City / Village / Pincode
   const handleScanAreaPharmacies = async (opts?: {
     pincode?: string;
     district?: string;
@@ -530,10 +564,6 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
     lightweight?: boolean;
     deepMode?: boolean;
   }) => {
-    if (!placesLib) {
-      if (!opts?.silent) setScanNotice('Google Maps Places library is still initializing.');
-      return [] as DiscoveredPharmacy[];
-    }
 
     let signal: { cancelled: boolean } | undefined;
     if (!opts?.silent) {
@@ -694,7 +724,7 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
         setActiveListTab('discovered');
         if (mapped.length === 0) {
           setScanNotice(
-            'No pharmacies returned by Google Maps for this selection. Try widening to District or searching another City/Pincode.'
+            'No pharmacies found for this selection. Try widening to District or searching another City/Pincode.'
           );
         } else if (map && mapped[0]) {
           map.panTo({ lat: mapped[0].lat, lng: mapped[0].lng });
@@ -704,7 +734,7 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
       return mapped;
     } catch (err) {
       if (!signal?.cancelled && !triggerQuotaEventIfNeeded(err) && !opts?.silent) {
-        setScanNotice('Unable to fetch live pharmacies from Google Maps right now.');
+        setScanNotice('Unable to fetch live pharmacies right now. Please try again.');
       }
       return [] as DiscoveredPharmacy[];
     } finally {
@@ -742,7 +772,7 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
       });
       counted++;
       if (!batchCancelRef.current && counted < candidates.length) {
-        await new Promise((resolve) => setTimeout(resolve, 350));
+        await new Promise((resolve) => setTimeout(resolve, placesLib ? 350 : 600));
       }
     }
     setBatchScanningPins(false);
@@ -1258,7 +1288,7 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
                       {t('exportPincodesExcel')}
                     </button>
                   )}
-                  {mapsApiKey && pincodeRows.length > 0 && (
+                  {pincodeRows.length > 0 && (
                     <button
                       type="button"
                       onClick={() => void handleBatchCountPincodes()}
@@ -1618,43 +1648,43 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
 
         {/* RIGHT COLUMN: Synchronized Interactive Map + Inside-Map Medical Store List */}
         <div className="xl:col-span-6 space-y-4">
-          {mapsApiKey ? (
-            <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-              <div className="px-4 py-2.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-semibold text-slate-800 truncate">{activeScopeLabel}</div>
-                <div className="flex items-center gap-2">
+          <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-800 truncate">{activeScopeLabel}</div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={scanning}
+                  onClick={() => void handleScanAreaPharmacies()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-blue-50 border border-blue-200 px-2.5 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  {scanning ? t('scanningArea') : t('scanMapBtn')}
+                </button>
+                {permissions.canAddMedical && onOpenAddMedical && (
                   <button
                     type="button"
-                    disabled={scanning}
-                    onClick={() => void handleScanAreaPharmacies()}
-                    className="inline-flex items-center gap-1 rounded-lg bg-blue-50 border border-blue-200 px-2.5 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
+                    onClick={() =>
+                      onOpenAddMedical({
+                        state: selectedState || '',
+                        district: selectedDistrict || '',
+                        taluka: selectedTaluka || '',
+                        village: selectedVillage || '',
+                        pincode: selectedPincode || '',
+                        lat: targetMapView.center.lat,
+                        lng: targetMapView.center.lng,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-700 cursor-pointer"
                   >
-                    <Sparkles className="w-3 h-3" />
-                    {scanning ? t('scanningArea') : t('scanMapBtn')}
+                    <Plus className="w-3 h-3" /> {t('addMedical')}
                   </button>
-                  {permissions.canAddMedical && onOpenAddMedical && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenAddMedical({
-                          state: selectedState || '',
-                          district: selectedDistrict || '',
-                          taluka: selectedTaluka || '',
-                          village: selectedVillage || '',
-                          pincode: selectedPincode || '',
-                          lat: targetMapView.center.lat,
-                          lng: targetMapView.center.lng,
-                        })
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-700 cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" /> {t('addMedical')}
-                    </button>
-                  )}
-                </div>
+                )}
               </div>
+            </div>
 
-              <div className="h-[300px] bg-slate-100 relative">
+            <div className="h-[300px] bg-slate-100 relative">
+              {mapsApiKey ? (
                 <GoogleMap
                   id="district-explorer-map"
                   mapId="DEMO_MAP_ID"
@@ -1701,9 +1731,15 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
                     </InfoWindow>
                   )}
                 </GoogleMap>
-              </div>
+              ) : (
+                <FreeIndiaMap
+                  center={targetMapView.center}
+                  zoom={targetMapView.zoom}
+                  markers={freeDirectoryMarkers}
+                />
+              )}
             </div>
-          ) : null}
+          </div>
 
           {scanning && scanProgress && (
             <div className="rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -1740,7 +1776,7 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {selectedPincode && mapsApiKey && (
+                {selectedPincode && (
                   <button
                     type="button"
                     disabled={scanning}

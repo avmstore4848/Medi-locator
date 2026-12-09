@@ -298,6 +298,15 @@ export function filterWholesaleDistributorsOnly(
   requestedCat: 'ALL' | 'PHARMA_WHOLESALE' | 'COSMETIC_WHOLESALE' | 'AYURVEDIC_WHOLESALE' = 'ALL'
 ): DiscoveredPharmacy[] {
   return items.filter((item) => {
+    if (
+      (item.placeId.startsWith('osm_') ||
+        item.placeId.startsWith('nom_') ||
+        item.placeId.startsWith('pho_')) &&
+      item.businessCategory &&
+      item.businessCategory !== 'RETAIL_MEDICAL'
+    ) {
+      return requestedCat === 'ALL' || item.businessCategory === requestedCat || matchesWholesaleSubcategory(item, requestedCat);
+    }
     const meta = placeCategoryMetaCache.get(item.placeId);
     const verified = isVerifiedWholesaleAgency({
       name: item.name,
@@ -363,33 +372,31 @@ export async function resolveIndianAreaZeroQuota(
   }
 
   // 3. Server-side cached resolver (19k PIN DB + Nominatim India) — 0 Google Places quota
-  if (idToken) {
-    try {
-      const resp = await fetch(`/api/geo/resolve?q=${encodeURIComponent(clean)}`, {
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
-      if (resp.ok) {
-        const data = (await resp.json()) as {
-          lat: number;
-          lng: number;
-          label?: string;
-          pincode?: string;
-          district?: string;
-          state?: string;
+  try {
+    const resp = await fetch(`/api/geo/resolve?q=${encodeURIComponent(clean)}`, {
+      ...(idToken ? { headers: { Authorization: `Bearer ${idToken}` } } : {}),
+    });
+    if (resp.ok) {
+      const data = (await resp.json()) as {
+        lat: number;
+        lng: number;
+        label?: string;
+        pincode?: string;
+        district?: string;
+        state?: string;
+      };
+      if (Number.isFinite(data.lat) && Number.isFinite(data.lng)) {
+        return {
+          label: data.label || clean,
+          center: { lat: data.lat, lng: data.lng },
+          state: data.state,
+          district: data.district,
+          pincode: data.pincode,
         };
-        if (Number.isFinite(data.lat) && Number.isFinite(data.lng)) {
-          return {
-            label: data.label || clean,
-            center: { lat: data.lat, lng: data.lng },
-            state: data.state,
-            district: data.district,
-            pincode: data.pincode,
-          };
-        }
       }
-    } catch {
-      // fall through cleanly
     }
+  } catch {
+    // fall through cleanly
   }
 
   return null;
@@ -406,11 +413,11 @@ export async function reverseGeocodeIndiaZeroQuota(
   state?: string;
   pincode?: string;
 } | null> {
-  if (!idToken || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
   try {
     const resp = await fetch(
       `/api/geo/reverse?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`,
-      { headers: { Authorization: `Bearer ${idToken}` } }
+      idToken ? { headers: { Authorization: `Bearer ${idToken}` } } : undefined
     );
     if (!resp.ok) return null;
     const data = (await resp.json()) as {
@@ -665,8 +672,63 @@ function extractBoundsBox(viewport: any): BoundsBox | undefined {
   return undefined;
 }
 
+export async function fetchFreeOsmStores(opts: {
+  lat: number;
+  lng: number;
+  radiusKm?: number;
+  category:
+    | 'ALL'
+    | 'ALL_WHOLESALE'
+    | 'RETAIL_MEDICAL'
+    | 'PHARMA_WHOLESALE'
+    | 'COSMETIC_WHOLESALE'
+    | 'AYURVEDIC_WHOLESALE';
+  locationText?: string;
+  pincode?: string;
+  onProgress?: (info: ScanProgressInfo) => void;
+  signal?: { cancelled: boolean };
+}): Promise<DiscoveredPharmacy[]> {
+  if (opts.signal?.cancelled) return [];
+  opts.onProgress?.({
+    completedSectors: 0,
+    totalSectors: 1,
+    uniqueFound: 0,
+    items: [],
+  });
+
+  try {
+    const resp = await fetch('/api/geo/scan-stores', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        lat: opts.lat,
+        lng: opts.lng,
+        radiusKm: opts.radiusKm ?? 15,
+        category: opts.category === 'ALL' ? 'ALL_WHOLESALE' : opts.category,
+        locationText: opts.locationText || '',
+        pincode: opts.pincode || '',
+      }),
+    });
+    if (!resp.ok || opts.signal?.cancelled) return [];
+    const data = (await resp.json()) as { items?: DiscoveredPharmacy[] };
+    const items = Array.isArray(data.items) ? data.items : [];
+    const sorted = [...items].sort((a, b) => (a.distanceKm ?? 0) - (b.distanceKm ?? 0));
+    if (!opts.signal?.cancelled) {
+      opts.onProgress?.({
+        completedSectors: 1,
+        totalSectors: 1,
+        uniqueFound: sorted.length,
+        items: sorted,
+      });
+    }
+    return sorted;
+  } catch {
+    return [];
+  }
+}
+
 export async function resolvePlaceLocationAndBounds(
-  placesLib: google.maps.PlacesLibrary,
+  placesLib: google.maps.PlacesLibrary | null | undefined,
   textQuery: string,
   suppressGlobalQuotaEvent = true
 ): Promise<{
@@ -678,6 +740,14 @@ export async function resolvePlaceLocationAndBounds(
   const cached = resolvedLocationCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.value;
+  }
+
+  if (!placesLib) {
+    const fallback = await resolveIndianAreaZeroQuota(textQuery);
+    if (!fallback) return null;
+    const val = { label: fallback.label, center: fallback.center };
+    resolvedLocationCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, value: val });
+    return val;
   }
 
   try {
@@ -999,7 +1069,7 @@ async function runAdaptiveNearbyGrid(
  * Custom-radius adaptive Retail Medical scan (low-quota standard mode vs optional deepMode).
  */
 export async function deepScanNearbyMedicals(
-  placesLib: google.maps.PlacesLibrary,
+  placesLib: google.maps.PlacesLibrary | null | undefined,
   origin: { lat: number; lng: number },
   radiusKm: number,
   onProgress?: (info: ScanProgressInfo) => void,
@@ -1007,7 +1077,7 @@ export async function deepScanNearbyMedicals(
   deepMode = false
 ): Promise<DiscoveredPharmacy[]> {
   const safeKm = Math.max(0.5, Number.isFinite(radiusKm) ? radiusKm : 5);
-  const cacheKey = `deep:${origin.lat.toFixed(2)},${origin.lng.toFixed(2)}:${safeKm}:${deepMode ? 'deep' : 'std'}`;
+  const cacheKey = `deep:${placesLib ? 'gmp' : 'osm'}:${origin.lat.toFixed(2)},${origin.lng.toFixed(2)}:${safeKm}:${deepMode ? 'deep' : 'std'}`;
   const cached = scanResultCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now() && cached.items.length > 0) {
     const cleanCached = filterRetailMedicalsOnly(cached.items);
@@ -1018,6 +1088,21 @@ export async function deepScanNearbyMedicals(
       items: cleanCached,
     });
     return cleanCached;
+  }
+
+  if (!placesLib) {
+    const osmItems = await fetchFreeOsmStores({
+      lat: origin.lat,
+      lng: origin.lng,
+      radiusKm: Math.min(50, Math.max(2, safeKm)),
+      category: 'RETAIL_MEDICAL',
+      onProgress,
+      signal,
+    });
+    if (osmItems.length > 0 && !signal?.cancelled) {
+      scanResultCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, items: osmItems });
+    }
+    return osmItems;
   }
 
   const circleLimit = deepMode
@@ -1074,7 +1159,7 @@ export async function deepScanNearbyMedicals(
  * Full-coverage City / Taluka / Village / PIN Code Explorer (Retail Medical Stores only).
  */
 export async function scanAreaPharmaciesDeep(
-  placesLib: google.maps.PlacesLibrary,
+  placesLib: google.maps.PlacesLibrary | null | undefined,
   opts: {
     textScope: string;
     center: { lat: number; lng: number };
@@ -1088,7 +1173,7 @@ export async function scanAreaPharmaciesDeep(
     signal?: { cancelled: boolean };
   }
 ): Promise<DiscoveredPharmacy[]> {
-  const cacheKey = `area:${opts.mode || 'GENERAL'}:${opts.textScope.trim().toLowerCase()}:${opts.pincodeFilter || ''}:${opts.lightweight ? 'lite' : opts.deepMode ? 'deep' : 'std'}`;
+  const cacheKey = `area:${placesLib ? 'gmp' : 'osm'}:${opts.mode || 'GENERAL'}:${opts.textScope.trim().toLowerCase()}:${opts.pincodeFilter || ''}:${opts.lightweight ? 'lite' : opts.deepMode ? 'deep' : 'std'}`;
   const cached = scanResultCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now() && cached.items.length > 0) {
     const cleanCached = filterRetailMedicalsOnly(cached.items);
@@ -1099,6 +1184,24 @@ export async function scanAreaPharmaciesDeep(
       items: cleanCached,
     });
     return cleanCached;
+  }
+
+  if (!placesLib) {
+    const osmItems = await fetchFreeOsmStores({
+      lat: opts.center.lat,
+      lng: opts.center.lng,
+      radiusKm: Math.min(45, Math.max(4, Math.round(opts.radiusMeters / 1000))),
+      category: 'RETAIL_MEDICAL',
+      locationText: opts.textScope,
+      pincode: opts.pincodeFilter,
+      onProgress: opts.onProgress,
+      signal: opts.signal,
+    });
+    const finalOsm = opts.pincodeFilter ? filterAndRankByPincode(osmItems, opts.pincodeFilter) : osmItems;
+    if (finalOsm.length > 0 && !opts.signal?.cancelled) {
+      scanResultCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, items: finalOsm });
+    }
+    return finalOsm;
   }
 
   // Lightweight mode runs a single gentle text query (ideal for PIN batch counting & background sync)
@@ -1280,7 +1383,7 @@ function buildBoundsFromCenterKm(center: { lat: number; lng: number }, radiusKm:
  * Strictly filters OUT retail pharmacies/chemists/salons so only verified wholesale agencies appear.
  */
 export async function scanWholesaleAgencies(
-  placesLib: google.maps.PlacesLibrary,
+  placesLib: google.maps.PlacesLibrary | null | undefined,
   opts: {
     category: 'ALL' | 'PHARMA_WHOLESALE' | 'COSMETIC_WHOLESALE' | 'AYURVEDIC_WHOLESALE';
     locationText: string;
@@ -1298,7 +1401,7 @@ export async function scanWholesaleAgencies(
   const originKey = opts.nearbyGpsMode
     ? `${opts.center.lat.toFixed(2)},${opts.center.lng.toFixed(2)}`
     : '';
-  const cacheKey = `ws:${opts.category}:${opts.locationText.trim().toLowerCase()}:${originKey}:${opts.radiusKm || 0}:${opts.pincodeFilter || ''}:${opts.deepMode ? 'deep' : 'std'}`;
+  const cacheKey = `ws:${placesLib ? 'gmp' : 'osm'}:${opts.category}:${opts.locationText.trim().toLowerCase()}:${originKey}:${opts.radiusKm || 0}:${opts.pincodeFilter || ''}:${opts.deepMode ? 'deep' : 'std'}`;
   const cached = scanResultCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now() && cached.items.length > 0) {
     const cleanCached = filterWholesaleDistributorsOnly(cached.items, opts.category);
@@ -1309,6 +1412,49 @@ export async function scanWholesaleAgencies(
       items: cleanCached,
     });
     return cleanCached;
+  }
+
+  if (!placesLib) {
+    const deduper = new IncrementalStoreDeduplicator();
+    const targets =
+      opts.extraCenters && opts.extraCenters.length > 0 && !opts.pincodeFilter && !opts.nearbyGpsMode
+        ? opts.extraCenters.slice(0, 3)
+        : [{ lat: opts.center.lat, lng: opts.center.lng, label: opts.locationText }];
+
+    let completed = 0;
+    for (const target of targets) {
+      if (opts.signal?.cancelled) break;
+      const batch = await fetchFreeOsmStores({
+        lat: target.lat,
+        lng: target.lng,
+        radiusKm: opts.radiusKm || (opts.pincodeFilter ? 15 : 30),
+        category: opts.category === 'ALL' ? 'ALL_WHOLESALE' : opts.category,
+        locationText: target.label || opts.locationText,
+        pincode: opts.pincodeFilter,
+        signal: opts.signal,
+      });
+      deduper.addBatch(batch);
+      completed += 1;
+      const sorted = [...deduper.items].sort((a, b) => (a.distanceKm ?? 0) - (b.distanceKm ?? 0));
+      opts.onProgress?.({
+        completedSectors: completed,
+        totalSectors: targets.length,
+        uniqueFound: sorted.length,
+        items: sorted,
+      });
+    }
+
+    let finalOsm = [...deduper.items].sort((a, b) => (a.distanceKm ?? 0) - (b.distanceKm ?? 0));
+    if (opts.radiusKm && opts.radiusKm > 0) {
+      finalOsm = finalOsm.filter((x) => (x.distanceKm ?? 0) <= opts.radiusKm! + 1.5);
+    }
+    if (opts.pincodeFilter) {
+      finalOsm = filterAndRankByPincode(finalOsm, opts.pincodeFilter);
+    }
+    if (finalOsm.length > 0 && !opts.signal?.cancelled) {
+      scanResultCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, items: finalOsm });
+    }
+    return finalOsm;
   }
 
   const origin = opts.center;
@@ -1572,7 +1718,7 @@ export async function scanWholesaleAgencies(
  * Strictly isolates Retail Medical, Pharma Wholesale, Cosmetic Wholesale, and Ayurvedic Wholesale.
  */
 export async function scanCategoryAroundPoint(
-  placesLib: google.maps.PlacesLibrary,
+  placesLib: google.maps.PlacesLibrary | null | undefined,
   opts: {
     origin: { lat: number; lng: number };
     radiusKm: number;

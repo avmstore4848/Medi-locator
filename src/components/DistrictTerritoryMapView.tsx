@@ -35,6 +35,7 @@ import {
   BUSINESS_CATEGORY_LABELS,
   buildGoogleMapsDirectionsUrl,
   calculateDistanceKm,
+  detectDeviceGps,
   downloadDiscoveredExcelCsv,
   downloadDistrictAtlasCsv,
   downloadMedicalsExcelCsv,
@@ -49,6 +50,7 @@ import {
   triggerQuotaEventIfNeeded,
 } from '../lib/placesHelpers';
 import { formatFirestoreErrorMessage } from '../lib/firebase';
+import { FreeIndiaMap, FreeMapMarker } from './FreeIndiaMap';
 
 interface GeoBoundsBox {
   south: number;
@@ -267,7 +269,7 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
   // Load District Boundary + All Talukas/Villages/PINs Atlas
   const loadDistrictTerritory = useCallback(
     async (targetState: string, targetDistrict: string) => {
-      if (!firebaseUser || !targetDistrict.trim()) return;
+      if (!targetDistrict.trim()) return;
       setLoadingTerritory(true);
       setTerritoryError(null);
       setSelectedTalukaFilter('');
@@ -276,11 +278,9 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
       setDiscovered([]);
 
       try {
-        const token = await firebaseUser.getIdToken();
+        const token = firebaseUser ? await firebaseUser.getIdToken().catch(() => undefined) : undefined;
         const url = `/api/geo/district-atlas?state=${encodeURIComponent(targetState)}&district=${encodeURIComponent(targetDistrict)}`;
-        const resp = await fetch(url, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
+        const resp = await fetch(url, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
         if (!resp.ok) {
           throw new Error('Could not load district map data.');
         }
@@ -326,28 +326,26 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
     [firebaseUser]
   );
 
-  // Load initial Bharuch district once authenticated
+  // Load initial Bharuch district immediately on view mount
   useEffect(() => {
-    if (firebaseUser) {
-      void loadDistrictTerritory(selectedState, selectedDistrict);
-    }
+    void loadDistrictTerritory(selectedState, selectedDistrict);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [Boolean(firebaseUser)]);
+  }, []);
 
   // Resolve remaining PIN coordinates inside district on user click
   const handleResolveMorePins = async () => {
-    if (!firebaseUser || !atlas) return;
+    if (!atlas) return;
     const missing = atlas.pincodes.filter((p) => !p.center).slice(0, 24);
     if (missing.length === 0) return;
 
     setResolvingMorePins(true);
     try {
-      const token = await firebaseUser.getIdToken();
+      const token = firebaseUser ? await firebaseUser.getIdToken().catch(() => undefined) : undefined;
       const resp = await fetch('/api/geo/resolve-pins', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           state: atlas.state,
@@ -474,8 +472,8 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
     setMarkedPin(point);
     setDiscovered([]);
     setSelection({ kind: 'MARKED' });
-    if (shouldReverseGeocode && firebaseUser) {
-      const idToken = await firebaseUser.getIdToken().catch(() => undefined);
+    if (shouldReverseGeocode) {
+      const idToken = firebaseUser ? await firebaseUser.getIdToken().catch(() => undefined) : undefined;
       const rev = await reverseGeocodeIndiaZeroQuota(point.lat, point.lng, idToken);
       if (rev) {
         setMarkedPin((prev) =>
@@ -494,41 +492,34 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
     }
   };
 
-  const handleLocateGpsPin = () => {
-    if (!navigator.geolocation) {
-      setNotice('Browser geolocation is unavailable.');
-      return;
-    }
+  const handleLocateGpsPin = async () => {
     setLocatingGps(true);
     setNotice(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        setLocatingGps(false);
-        if (map) {
-          map.panTo({ lat, lng });
-          map.setZoom(13);
-        }
-        setInspectorTab('NEARBY');
-        void placeAnchorPin(
-          {
-            lat,
-            lng,
-            label: 'My Current GPS Location',
-            district: activePlaceTitle,
-            state: selectedState,
-            city: activePlaceTitle,
-          },
-          true
-        );
-      },
-      (err) => {
-        setLocatingGps(false);
-        setNotice(err.message || 'Location permission denied.');
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+    try {
+      const pos = await detectDeviceGps();
+      const lat = pos.lat;
+      const lng = pos.lng;
+      setLocatingGps(false);
+      if (map) {
+        map.panTo({ lat, lng });
+        map.setZoom(13);
+      }
+      setInspectorTab('NEARBY');
+      void placeAnchorPin(
+        {
+          lat,
+          lng,
+          label: 'My Current GPS Location',
+          district: activePlaceTitle,
+          state: selectedState,
+          city: activePlaceTitle,
+        },
+        true
+      );
+    } catch (err: any) {
+      setLocatingGps(false);
+      setNotice(err?.message || 'Location permission denied.');
+    }
   };
 
   // Click any Village or PIN entry -> jump to map coordinates & mark pin
@@ -539,15 +530,15 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
     center?: { lat: number; lng: number };
   }) => {
     let targetCenter = opts.center;
-    if (!targetCenter && firebaseUser) {
+    if (!targetCenter) {
       setResolvingMorePins(true);
       try {
-        const token = await firebaseUser.getIdToken();
+        const token = firebaseUser ? await firebaseUser.getIdToken().catch(() => undefined) : undefined;
         const resp = await fetch('/api/geo/resolve-pins', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           body: JSON.stringify({
             state: selectedState,
@@ -656,9 +647,9 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
       .sort((a, b) => a.distanceKm - b.distanceKm);
   }, [activeMedicals, markedPin, nearbyCategory, radiusKm]);
 
-  // Live Google Places scan strictly for chosen category around Marked Pin
+  // Live discovery strictly for chosen category around Marked Pin (Google Places or free OSM fallback)
   const handleScanNearbyCategory = async (categoryOverride?: BusinessCategory) => {
-    if (!placesLib || !markedPin) return;
+    if (!markedPin) return;
     const targetCat = categoryOverride || nearbyCategory;
     if (scanSignalRef.current) scanSignalRef.current.cancelled = true;
     const signal = { cancelled: false };
@@ -797,17 +788,6 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
       );
     }
   };
-
-  if (!mapsApiKey) {
-    return (
-      <div className="rounded-xl border border-slate-200 bg-white p-8 text-center">
-        <p className="text-sm font-semibold text-slate-900">Google Maps API Key Not Configured</p>
-        <p className="mt-1 text-xs text-slate-500">
-          Configure <code className="font-mono">VITE_GOOGLE_MAPS_API_KEY</code> to view District Boundaries and interactive maps.
-        </p>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-4">
@@ -1138,13 +1118,15 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
               </div>
             )}
 
-            <GoogleMap
-              mapId="DEMO_MAP_ID"
-              defaultCenter={{ lat: 21.7051, lng: 72.9959 }}
-              defaultZoom={9}
-              gestureHandling="greedy"
-              internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
-              style={{ width: '100%', height: '100%' }}
+            {mapsApiKey ? (
+              <>
+                <GoogleMap
+                  mapId="DEMO_MAP_ID"
+                  defaultCenter={{ lat: 21.7051, lng: 72.9959 }}
+                  defaultZoom={9}
+                  gestureHandling="greedy"
+                  internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
+                  style={{ width: '100%', height: '100%' }}
               onClick={(ev) => {
                 if (!markMode) return;
                 const clicked = ev.detail?.latLng;
@@ -1388,23 +1370,136 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
                   ) : null}
                 </InfoWindow>
               )}
-            </GoogleMap>
+                </GoogleMap>
 
-            {/* Compact Bottom Legend */}
-            <div className="absolute bottom-3 left-3 rounded-lg border border-slate-200 bg-white/95 px-3 py-1.5 text-[11px] text-slate-700 shadow-sm flex flex-wrap items-center gap-3">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-600 inline-block" /> My Marked Pin
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-teal-700 inline-block" /> Saved
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" /> Live Nearby
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-0.5 bg-teal-700 inline-block" /> District Border
-              </span>
-            </div>
+                {/* Compact Bottom Legend */}
+                <div className="absolute bottom-3 left-3 rounded-lg border border-slate-200 bg-white/95 px-3 py-1.5 text-[11px] text-slate-700 shadow-sm flex flex-wrap items-center gap-3">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-rose-600 inline-block" /> My Marked Pin
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-teal-700 inline-block" /> Saved
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" /> Live Nearby
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-3 h-0.5 bg-teal-700 inline-block" /> District Border
+                  </span>
+                </div>
+              </>
+            ) : (
+              <FreeIndiaMap
+                center={
+                  markedPin
+                    ? { lat: markedPin.lat, lng: markedPin.lng }
+                    : boundary?.center || getDistrictCenter(selectedState, selectedDistrict)
+                }
+                zoom={11}
+                fitBoundsBbox={!markedPin || selection?.kind !== 'MARKED' ? boundary?.bbox || null : null}
+                geojsonBoundary={showBorderLayer ? boundary?.geojson || null : null}
+                userLocation={
+                  markedPin
+                    ? { lat: markedPin.lat, lng: markedPin.lng, label: markedPin.label }
+                    : null
+                }
+                radiusKm={markedPin ? radiusKm : undefined}
+                radiusColor="#0F766E"
+                interactivePinMode={markMode}
+                onMapClick={(clickedLat, clickedLng) => {
+                  if (!markMode) return;
+                  void placeAnchorPin(
+                    {
+                      lat: clickedLat,
+                      lng: clickedLng,
+                      label: `Marked Pin (${clickedLat.toFixed(4)}, ${clickedLng.toFixed(4)})`,
+                      district: activePlaceTitle,
+                      state: selectedState,
+                      city: activePlaceTitle,
+                    },
+                    true
+                  );
+                  setInspectorTab('NEARBY');
+                }}
+                onMarkerClick={(marker) => {
+                  if (marker.id.startsWith('pin_')) {
+                    const pinCode = marker.id.replace('pin_', '');
+                    const entry = pinEntriesWithCoords.find((p) => p.pincode === pinCode);
+                    if (entry && entry.center) {
+                      const shortArea = entry.villages[0]?.name || entry.areas[0] || entry.taluka;
+                      setSelection({ kind: 'PINCODE', entry });
+                      void placeAnchorPin(
+                        {
+                          lat: entry.center.lat,
+                          lng: entry.center.lng,
+                          label: `${shortArea} (${entry.pincode})`,
+                          village: shortArea,
+                          taluka: entry.taluka,
+                          pincode: entry.pincode,
+                          district: activePlaceTitle,
+                          state: selectedState,
+                          city: shortArea,
+                        },
+                        false
+                      );
+                    }
+                  } else if (marker.id.startsWith('saved_')) {
+                    const id = marker.id.replace('saved_', '');
+                    const found = nearbySavedStores.find((x) => x.store.medicalId === id)?.store;
+                    if (found) setSelection({ kind: 'SAVED', store: found });
+                  } else if (marker.id.startsWith('disc_')) {
+                    const pid = marker.id.replace('disc_', '');
+                    const found = discovered.find((d) => d.placeId === pid);
+                    if (found) setSelection({ kind: 'DISCOVERED', store: found });
+                  }
+                }}
+                markers={[
+                  ...(showPinMarkers
+                    ? pinEntriesWithCoords
+                        .filter((e) => Boolean(e.center))
+                        .map(
+                          (entry): FreeMapMarker => ({
+                            id: `pin_${entry.pincode}`,
+                            lat: entry.center!.lat,
+                            lng: entry.center!.lng,
+                            title: `${entry.pincode} · ${entry.taluka}`,
+                            subtitle: entry.villages[0]?.name || entry.areas[0] || entry.taluka,
+                            badgeText: entry.pincode,
+                            isLabelBadge: true,
+                            color: '#0F766E',
+                            zIndexOffset: 50,
+                          })
+                        )
+                    : []),
+                  ...nearbySavedStores.map(
+                    ({ store }): FreeMapMarker => ({
+                      id: `saved_${store.medicalId}`,
+                      lat: store.lat,
+                      lng: store.lng,
+                      title: store.name,
+                      subtitle: BUSINESS_CATEGORY_LABELS[store.businessCategory || 'RETAIL_MEDICAL'],
+                      address: store.address,
+                      phone: store.phone,
+                      color: '#0F766E',
+                      zIndexOffset: 150,
+                    })
+                  ),
+                  ...discovered.map(
+                    (store): FreeMapMarker => ({
+                      id: `disc_${store.placeId}`,
+                      lat: store.lat,
+                      lng: store.lng,
+                      title: store.name,
+                      subtitle: BUSINESS_CATEGORY_LABELS[store.businessCategory || nearbyCategory],
+                      address: store.address,
+                      phone: store.phone,
+                      color: '#2563EB',
+                      zIndexOffset: 120,
+                    })
+                  ),
+                ]}
+              />
+            )}
           </div>
         </div>
 

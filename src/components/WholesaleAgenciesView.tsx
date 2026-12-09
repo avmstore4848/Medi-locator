@@ -37,6 +37,7 @@ import {
   BUSINESS_CATEGORY_LABELS,
   buildGoogleMapsDirectionsUrl,
   calculateDistanceKm,
+  detectDeviceGps,
   downloadDiscoveredExcelCsv,
   downloadMedicalsExcelCsv,
   downloadSampleImportTemplateCsv,
@@ -57,6 +58,7 @@ import {
   triggerQuotaEventIfNeeded,
 } from '../lib/placesHelpers';
 import { formatFirestoreErrorMessage } from '../lib/firebase';
+import { FreeIndiaMap, FreeMapMarker } from './FreeIndiaMap';
 import { MapCircle } from './MapCircle';
 import { RouteDisplay, RouteSummaryInfo } from './RouteDisplay';
 
@@ -237,10 +239,6 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
     nearbyGps?: boolean;
     deep?: boolean;
   }) => {
-    if (!placesLib) {
-      setError('Google Maps Places library is still loading. Please wait a moment.');
-      return;
-    }
     if (scanSignalRef.current) scanSignalRef.current.cancelled = true;
     const signal = { cancelled: false };
     scanSignalRef.current = signal;
@@ -381,20 +379,20 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
           lang === 'gu'
             ? isNearbyScan
               ? `તમારા GPS ની નજીક (${activeRadiusKm || 25} km) માં કોઈ હોલસેલ એજન્સી મળી નથી. KM રેન્જ (દા.ત. 50 km) વધારીને ફરી સ્કેન કરો.`
-              : 'આ વિસ્તાર કે કેટેગરીમાં Google Maps પર કોઈ હોલસેલ એજન્સી મળી નથી. બીજું શહેર, તાલુકો કે પિનકોડ ટ્રાય કરો.'
+              : 'આ વિસ્તાર કે કેટેગરીમાં કોઈ હોલસેલ એજન્સી મળી નથી. બીજું શહેર, તાલુકો કે પિનકોડ ટ્રાય કરો.'
             : isNearbyScan
               ? `No wholesale agencies found within ${activeRadiusKm || 25} km of your GPS. Try increasing radius (e.g., 50 km).`
-              : 'No wholesale agencies returned by Google Maps for this selection. Try another City, PIN Code, District, or Category.'
+              : `No wholesale agencies returned by ${placesLib ? 'Google Maps' : 'Live Map'} for this selection. Try another City, PIN Code, District, or Category.`
         );
       } else {
         setNotice(
           lang === 'gu'
             ? isNearbyScan
               ? `તમારા GPS લોકેશન (${gpsAreaLabel || 'Nearby'}) ની નજીક ${cleanFinal.length} અસલી હોલસેલ એજન્સીઓ મળી.`
-              : `Google Maps પરથી ${cleanFinal.length} અસલી હોલસેલ એજન્સીઓ મળી.`
+              : `લાઈવ મેપ પરથી ${cleanFinal.length} અસલી હોલસેલ એજન્સીઓ મળી.`
             : isNearbyScan
               ? `Found ${cleanFinal.length} nearby wholesale agencies around ${gpsAreaLabel || 'your GPS location'}.`
-              : `Found ${cleanFinal.length} verified wholesale agencies from Google Maps.`
+              : `Found ${cleanFinal.length} verified wholesale agencies from ${placesLib ? 'Google Maps' : 'Live India Map'}.`
         );
         if (map && cleanFinal[0]) {
           map.panTo(isNearbyScan ? center : { lat: cleanFinal[0].lat, lng: cleanFinal[0].lng });
@@ -403,7 +401,7 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
       }
     } catch (err: any) {
       if (!signal.cancelled && !triggerQuotaEventIfNeeded(err)) {
-        setError(err?.message || 'Unable to fetch wholesale agencies from Google Maps.');
+        setError(err?.message || 'Unable to fetch wholesale agencies right now.');
       }
     } finally {
       if (scanSignalRef.current === signal) {
@@ -413,76 +411,70 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
     }
   };
 
-  const handleUseGpsLocation = (silentOnFail = false) => {
-    if (!navigator.geolocation) {
-      if (!silentOnFail) setError('Geolocation is not supported by your browser.');
-      return;
-    }
+  const handleUseGpsLocation = async (silentOnFail = false) => {
     setLocating(true);
     if (!silentOnFail) {
       setError(null);
       setNotice(null);
     }
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setGpsCoords(coords);
-        setCustomCenter(coords);
-        setNearbyGpsMode(true);
-        setSearchText('');
-        setDistrictFilter('');
-        setTalukaFilter('');
-        const radius = customRadiusKm > 0 ? customRadiusKm : 25;
-        if (customRadiusKm === 0) {
-          setCustomRadiusKm(25);
-          setRadiusDraft('25');
-        }
+    try {
+      const coords = await detectDeviceGps();
+      setGpsCoords(coords);
+      setCustomCenter(coords);
+      setNearbyGpsMode(true);
+      setSearchText('');
+      setDistrictFilter('');
+      setTalukaFilter('');
+      const radius = customRadiusKm > 0 ? customRadiusKm : 25;
+      if (customRadiusKm === 0) {
+        setCustomRadiusKm(25);
+        setRadiusDraft('25');
+      }
 
-        let resolvedAreaLabel = '';
-        try {
-          const idToken = firebaseUser ? await firebaseUser.getIdToken().catch(() => undefined) : undefined;
-          const rev = await reverseGeocodeIndiaZeroQuota(coords.lat, coords.lng, idToken);
-          if (rev) {
-            resolvedAreaLabel = rev.label;
-            setGpsAreaLabel(rev.label);
-            if (rev.state) {
-              const matchedSt = matchIndianStateName(rev.state);
-              if (matchedSt) setStateFilter(matchedSt);
-            }
+      let resolvedAreaLabel = '';
+      try {
+        const idToken = firebaseUser ? await firebaseUser.getIdToken().catch(() => undefined) : undefined;
+        const rev = await reverseGeocodeIndiaZeroQuota(coords.lat, coords.lng, idToken);
+        if (rev) {
+          resolvedAreaLabel = rev.label;
+          setGpsAreaLabel(rev.label);
+          if (rev.state) {
+            const matchedSt = matchIndianStateName(rev.state);
+            if (matchedSt) setStateFilter(matchedSt);
           }
-        } catch {
-          // non-blocking reverse geocode
-        } finally {
-          setLocating(false);
         }
-
-        if (placesLib) {
-          void runLiveWholesaleScan({
-            center: coords,
-            radiusKm: radius,
-            nearbyGps: true,
-            locationText: resolvedAreaLabel,
-          });
-        }
-      },
-      (err) => {
+      } catch {
+        // non-blocking reverse geocode
+      } finally {
         setLocating(false);
-        if (!silentOnFail) {
-          setError(`${err.message || 'Unable to access GPS location.'} — Select District/City above instead.`);
-        }
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+      }
+
+      if (!mapsApiKey || placesLib) {
+        void runLiveWholesaleScan({
+          center: coords,
+          radiusKm: radius,
+          nearbyGps: true,
+          locationText: resolvedAreaLabel,
+        });
+      }
+    } catch (err: any) {
+      setLocating(false);
+      if (!silentOnFail) {
+        setError(
+          `${err?.message || 'Unable to access GPS location.'} — You can also tap "Pin on Map" or select District/City above.`
+        );
+      }
+    }
   };
 
   // Auto-detect GPS silently on first visit so Nearby Wholesale loads near the user automatically
   useEffect(() => {
-    if (placesLib && !gpsCoords && !autoTriedGpsRef.current) {
+    if ((!mapsApiKey || placesLib) && !gpsCoords && !autoTriedGpsRef.current) {
       autoTriedGpsRef.current = true;
-      handleUseGpsLocation(true);
+      void handleUseGpsLocation(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [placesLib]);
+  }, [placesLib, mapsApiKey]);
 
   const handleSetManualMyLocation = async (coords: { lat: number; lng: number }) => {
     setGpsCoords(coords);
@@ -854,7 +846,7 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
                   if (
                     key !== 'ALL' &&
                     remainingAfterFilter.length === 0 &&
-                    placesLib &&
+                    (!mapsApiKey || placesLib) &&
                     !scanning &&
                     (discovered.length > 0 || Boolean(customCenter) || Boolean(districtFilter) || Boolean(searchText.trim()))
                   ) {
@@ -989,8 +981,7 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
           ) : (
             <button
               type="submit"
-              disabled={!mapsApiKey}
-              className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer disabled:opacity-60"
+              className="md:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5" />
               {t('scanWholesaleBtn')}
@@ -1354,13 +1345,101 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
                 )}
               </GoogleMap>
             ) : (
-              <div className="h-full flex items-center justify-center p-6 text-center text-xs text-slate-500">
-                Google Maps API Key required to scan live wholesale agencies.
-              </div>
+              <FreeIndiaMap
+                center={targetCenter}
+                zoom={
+                  customRadiusKm > 0
+                    ? customRadiusKm <= 10
+                      ? 12
+                      : customRadiusKm <= 35
+                        ? 10
+                        : customRadiusKm <= 100
+                          ? 8
+                          : 7
+                    : talukaFilter
+                      ? 11
+                      : districtFilter
+                        ? 10
+                        : stateFilter
+                          ? 7
+                          : 5
+                }
+                userLocation={gpsCoords ? { ...gpsCoords, label: gpsAreaLabel || 'Your Location' } : null}
+                searchCenter={customCenter ? { ...customCenter, label: 'Search Area Center' } : null}
+                radiusKm={customRadiusKm > 0 ? customRadiusKm : undefined}
+                radiusColor="#2563EB"
+                routeTarget={routeTarget ? { lat: routeTarget.lat, lng: routeTarget.lng, name: routeTarget.name } : null}
+                interactivePinMode={pinMyLocationMode}
+                onMapClick={(lat, lng) => {
+                  if (pinMyLocationMode) {
+                    void handleSetManualMyLocation({ lat, lng });
+                  }
+                }}
+                selectedMarkerId={
+                  selectedPin
+                    ? selectedPin.kind === 'SAVED'
+                      ? `ws_saved_${selectedPin.store.medicalId}`
+                      : `ws_disc_${selectedPin.store.placeId}`
+                    : null
+                }
+                onMarkerClick={(marker) => {
+                  if (marker.id.startsWith('ws_saved_')) {
+                    const id = marker.id.replace('ws_saved_', '');
+                    const store = savedWholesaleAgencies.find((s) => s.medicalId === id);
+                    if (store) selectAgencyForRoute({ kind: 'SAVED', store });
+                  } else if (marker.id.startsWith('ws_disc_')) {
+                    const pid = marker.id.replace('ws_disc_', '');
+                    const store = filteredDiscovered.find((d) => d.placeId === pid);
+                    if (store) selectAgencyForRoute({ kind: 'DISCOVERED', store });
+                  }
+                }}
+                markers={[
+                  ...savedWholesaleAgencies.map(
+                    (store): FreeMapMarker => ({
+                      id: `ws_saved_${store.medicalId}`,
+                      lat: store.lat,
+                      lng: store.lng,
+                      title: store.name,
+                      subtitle: BUSINESS_CATEGORY_LABELS[store.businessCategory || 'PHARMA_WHOLESALE'],
+                      address: store.address,
+                      phone: store.phone,
+                      color: '#0D9488',
+                      directionsUrl: buildGoogleMapsDirectionsUrl(
+                        store.lat,
+                        store.lng,
+                        store.placeId,
+                        store.name,
+                        gpsCoords
+                      ),
+                      zIndexOffset: 150,
+                    })
+                  ),
+                  ...filteredDiscovered.map(
+                    (item): FreeMapMarker => ({
+                      id: `ws_disc_${item.placeId}`,
+                      lat: item.lat,
+                      lng: item.lng,
+                      title: item.name,
+                      subtitle: BUSINESS_CATEGORY_LABELS[item.businessCategory || 'PHARMA_WHOLESALE'],
+                      address: item.address,
+                      phone: item.phone,
+                      color: getCategoryColor(item.businessCategory),
+                      directionsUrl: buildGoogleMapsDirectionsUrl(
+                        item.lat,
+                        item.lng,
+                        item.placeId,
+                        item.name,
+                        gpsCoords
+                      ),
+                      zIndexOffset: 100,
+                    })
+                  ),
+                ]}
+              />
             )}
 
             {/* Legend */}
-            <div className="absolute bottom-3 left-3 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-[11px] text-slate-700 shadow-sm flex flex-wrap items-center gap-3">
+            <div className="absolute bottom-3 left-3 z-[450] rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-[11px] text-slate-700 shadow-sm flex flex-wrap items-center gap-3">
               <span className="inline-flex items-center gap-1.5 font-semibold text-rose-700">
                 <span className="w-2.5 h-2.5 rounded-full bg-rose-600 inline-block" /> You
               </span>
@@ -1503,9 +1582,9 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
                   </p>
                   <button
                     type="button"
-                    disabled={scanning || !mapsApiKey}
+                    disabled={scanning}
                     onClick={() => void runLiveWholesaleScan()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer disabled:opacity-60"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     {scanning ? t('scanningArea') : t('scanWholesaleBtn')}

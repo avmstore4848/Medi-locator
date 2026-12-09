@@ -64,6 +64,9 @@ const AppShell: React.FC<{
   const {
     firebaseUser,
     authReady,
+    isLocalGuestMode,
+    authModalOpen,
+    openAuthModal,
     needsEmailVerification,
     userProfile,
     workspace,
@@ -118,7 +121,7 @@ const AppShell: React.FC<{
     { id: 'favorites', label: t('navFavorites'), icon: <Star className="w-4 h-4" />, visible: true },
     { id: 'visits', label: t('navVisits'), icon: <CalendarCheck className="w-4 h-4" />, visible: true },
     { id: 'reports', label: t('navReports'), icon: <BarChart3 className="w-4 h-4" />, visible: permissions.canViewReports },
-    { id: 'staff', label: t('navStaff'), icon: <Users className="w-4 h-4" />, visible: isWorkspaceOwner },
+    { id: 'staff', label: t('navStaff'), icon: <Users className="w-4 h-4" />, visible: isWorkspaceOwner && !isLocalGuestMode },
     { id: 'backup-restore', label: t('navBackup'), icon: <DatabaseBackup className="w-4 h-4" />, visible: isWorkspaceOwner },
     {
       id: 'recycle-bin',
@@ -214,7 +217,7 @@ const AppShell: React.FC<{
     );
   }
 
-  if (!firebaseUser || needsEmailVerification) {
+  if (authModalOpen || needsEmailVerification) {
     return (
       <>
         {QuotaBanner}
@@ -311,16 +314,33 @@ const AppShell: React.FC<{
           <div className="p-3 border-t border-slate-100 space-y-2.5">
             <div className="px-2 text-xs">
               <div className="font-semibold text-slate-900 truncate">{userProfile?.displayName}</div>
+              {firebaseUser?.email ? (
+                <div className="text-[11px] text-teal-700 truncate" title={firebaseUser.email}>
+                  {firebaseUser.email}
+                </div>
+              ) : (
+                <div className="text-[11px] text-teal-700 truncate">Direct Device Mode (No Login)</div>
+              )}
               <div className="text-[11px] text-slate-500 truncate">{workspace?.businessName}</div>
               <div className="text-[10px] font-mono text-slate-400 mt-0.5">v{APP_VERSION}</div>
             </div>
-            <button
-              type="button"
-              onClick={() => void logout()}
-              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" /> {t('signOut')}
-            </button>
+            {firebaseUser ? (
+              <button
+                type="button"
+                onClick={() => void logout()}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" /> {t('signOut')}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => openAuthModal()}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" /> Cloud Sign In (Optional)
+              </button>
+            )}
           </div>
         </aside>
 
@@ -338,7 +358,7 @@ const AppShell: React.FC<{
                 <Menu className="w-4 h-4" />
               </button>
               <span className="text-xs font-semibold text-slate-500 truncate">
-                {workspace?.businessName || 'Private Workspace'}
+                {workspace?.businessName || userProfile?.displayName || 'Medi Locator Workspace'}
               </span>
             </div>
 
@@ -513,6 +533,14 @@ const AppShell: React.FC<{
                 ))}
             </nav>
             <div className="p-3 border-t border-slate-100 space-y-2">
+              <div className="px-1 text-xs">
+                <div className="font-semibold text-slate-900 truncate">{userProfile?.displayName}</div>
+                {firebaseUser?.email ? (
+                  <div className="text-[11px] text-teal-700 truncate">{firebaseUser.email}</div>
+                ) : (
+                  <div className="text-[11px] text-teal-700 truncate">Direct Device Mode (No Login)</div>
+                )}
+              </div>
               <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
                 {(['en', 'gu', 'hi'] as AppLanguage[]).map((code) => (
                   <button
@@ -527,13 +555,26 @@ const AppShell: React.FC<{
                   </button>
                 ))}
               </div>
-              <button
-                type="button"
-                onClick={() => void logout()}
-                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700"
-              >
-                <LogOut className="w-3.5 h-3.5" /> {t('signOut')}
-              </button>
+              {firebaseUser ? (
+                <button
+                  type="button"
+                  onClick={() => void logout()}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700"
+                >
+                  <LogOut className="w-3.5 h-3.5" /> {t('signOut')}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    openAuthModal();
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" /> Cloud Sign In (Optional)
+                </button>
+              )}
             </div>
           </div>
         </div>

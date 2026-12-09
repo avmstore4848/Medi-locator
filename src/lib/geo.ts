@@ -26,6 +26,74 @@ export function calculateDistanceKm(
   return R * c;
 }
 
+export interface GpsPositionResult {
+  lat: number;
+  lng: number;
+  accuracy?: number;
+}
+
+/**
+ * Multi-attempt device GPS detector optimized for Android APKs / mobile WebViews:
+ * 1. Tries high-accuracy GPS first (short timeout so indoors doesn't hang).
+ * 2. Automatically falls back to network/WiFi/cell positioning (`enableHighAccuracy: false`)
+ *    if hardware GPS times out or returns POSITION_UNAVAILABLE.
+ */
+export function detectDeviceGps(opts?: {
+  highAccuracyTimeoutMs?: number;
+  fallbackTimeoutMs?: number;
+}): Promise<GpsPositionResult> {
+  return new Promise((resolve, reject) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      reject(new Error('GPS / Location services are not available on this device.'));
+      return;
+    }
+
+    const highTimeout = opts?.highAccuracyTimeoutMs ?? 7000;
+    const lowTimeout = opts?.fallbackTimeoutMs ?? 12000;
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        resolve({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+        });
+      },
+      (err) => {
+        // Permission denied cannot be bypassed by low-accuracy fallback
+        if (err && err.code === 1) {
+          reject(
+            new Error(
+              'Location permission is disabled. Allow Location access in Phone Settings or Browser, or tap "Pin on Map" to choose your spot manually.'
+            )
+          );
+          return;
+        }
+        // Retry with network/cell/WiFi accuracy (much faster indoors & in Android WebViews)
+        navigator.geolocation.getCurrentPosition(
+          (pos2) => {
+            resolve({
+              lat: pos2.coords.latitude,
+              lng: pos2.coords.longitude,
+              accuracy: pos2.coords.accuracy,
+            });
+          },
+          (err2) => {
+            reject(
+              new Error(
+                err2?.message ||
+                  'Unable to detect GPS automatically. Turn on Phone GPS or tap "Pin on Map" / pick a City above.'
+              )
+            );
+          },
+          { enableHighAccuracy: false, timeout: lowTimeout, maximumAge: 300000 }
+        );
+      },
+      { enableHighAccuracy: true, timeout: highTimeout, maximumAge: 60000 }
+    );
+  });
+}
+
 export function normalizePhone(phone: string): string {
   const digits = phone.replace(/\D/g, '');
   if (digits.length > 10 && digits.startsWith('91')) {

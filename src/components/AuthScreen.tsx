@@ -3,8 +3,12 @@ import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
   getRedirectResult,
+  isSignInWithEmailLink,
   sendEmailVerification,
+  sendPasswordResetEmail,
+  sendSignInLinkToEmail,
   signInWithEmailAndPassword,
+  signInWithEmailLink,
   signInWithPopup,
   signInWithRedirect,
   updateProfile,
@@ -39,8 +43,16 @@ import { SopContent } from './SopContent';
 import { APP_VERSION } from '../lib/version';
 
 export const AuthScreen: React.FC = () => {
-  const { setPendingSetup, needsEmailVerification, firebaseUser, resendVerification, refreshVerification, logout } =
-    useAuthWorkspace();
+  const {
+    setPendingSetup,
+    needsEmailVerification,
+    firebaseUser,
+    resendVerification,
+    refreshVerification,
+    logout,
+    authModalOpen,
+    closeAuthModal,
+  } = useAuthWorkspace();
   const { lang, setLang, t } = useLanguage();
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -58,6 +70,8 @@ export const AuthScreen: React.FC = () => {
   const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
   const [webViewDetected, setWebViewDetected] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
+  const [emailLinkEmail, setEmailLinkEmail] = useState('');
+  const [pendingEmailLinkConfirm, setPendingEmailLinkConfirm] = useState(false);
 
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [sopModalOpen, setSopModalOpen] = useState(false);
@@ -77,6 +91,8 @@ export const AuthScreen: React.FC = () => {
   const formatFriendlyAuthError = (err: any): string | null => {
     const code = String(err?.code || '');
     const rawMsg = String(err?.message || '');
+    const withCode = (msg: string) => (code ? `${msg} (${code})` : msg);
+
     if (
       code === 'auth/popup-closed-by-user' ||
       code === 'auth/cancelled-popup-request' ||
@@ -88,55 +104,82 @@ export const AuthScreen: React.FC = () => {
       const host = typeof window !== 'undefined' ? window.location.hostname : '';
       setUnauthorizedDomain(host);
       return lang === 'gu'
-        ? `આ ડોમેન (${host}) Firebase Authorized Domains માં હજુ ઉમેરાયેલ નથી. નીચે આપેલા "Copy" અને "Open Firebase Settings" બટનથી ૧૦ સેકન્ડમાં ઉમેરો.`
-        : `This app domain (${host}) needs to be added once to Firebase Authorized Domains. Use the Copy & Open Firebase Settings buttons below.`;
+        ? `આ ડોમેન (${host}) Firebase Authorized Domains માં હજુ ઉમેરાયેલ નથી. નીચે આપેલા "Copy" અને "Open Firebase Settings" બટનથી ૧૦ સેકન્ડમાં ઉમેરો. (${code})`
+        : `This app domain (${host}) needs to be added once to Firebase Authorized Domains. Use the Copy & Open Firebase Settings buttons below. (${code})`;
     }
     if (code === 'auth/network-request-failed') {
-      return lang === 'gu'
-        ? 'ઇન્ટરનેટ કનેક્શન નથી અથવા નબળું છે. નેટવર્ક ચેક કરીને ફરી ક્લિક કરો.'
-        : 'Network error while contacting Google Sign-In. Please check your internet connection and tap again.';
+      return withCode(
+        lang === 'gu'
+          ? 'ઇન્ટરનેટ કનેક્શન નથી અથવા નબળું છે. નેટવર્ક ચેક કરીને ફરી ક્લિક કરો.'
+          : 'Network error while contacting Firebase Auth. Please check your internet connection and tap again.'
+      );
     }
     if (code === 'auth/web-storage-unsupported' || code === 'auth/missing-or-invalid-nonce') {
-      return lang === 'gu'
-        ? 'આ બ્રાઉઝર/WebView માં Cookies અથવા Storage બંધ છે. કૃપા કરીને Google Chrome માં ખોલીને લોગિન કરો.'
-        : 'Browser cookies/storage are blocked in this WebView. Tap "Open in Chrome" or enable cookies and try again.';
+      return withCode(
+        lang === 'gu'
+          ? 'આ બ્રાઉઝર/WebView માં Cookies અથવા Storage બંધ છે. કૃપા કરીને Google Chrome માં ખોલીને અથવા Email Link થી લોગિન કરો.'
+          : 'Browser cookies/storage are blocked in this WebView. Tap "Open in Chrome" or use Passwordless Email Link below.'
+      );
     }
     if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-      return lang === 'gu'
-        ? 'ઈમેઈલ અથવા પાસવર્ડ ખોટો છે. ઉપરના "Continue with Google" બટનથી સીધું લોગિન કરો.'
-        : 'Incorrect email or password. Use "Continue with Google" above for instant Gmail sign-in.';
+      return withCode(
+        lang === 'gu'
+          ? 'ઈમેઈલ અથવા પાસવર્ડ ખોટો છે. Google થી લોગિન કરો અથવા Email Link / Reset Password વાપરો.'
+          : 'Incorrect email or password. Use Google Sign-In, Passwordless Email Link, or Set/Reset Password below.'
+      );
     }
     if (code === 'auth/email-already-in-use') {
-      return lang === 'gu'
-        ? 'આ ઈમેઈલ પહેલેથી રજિસ્ટર છે. ઉપર "Continue with Google" થી સીધું લોગિન કરો.'
-        : 'This email is already registered. Tap "Continue with Google" above to sign in.';
+      return withCode(
+        lang === 'gu'
+          ? 'આ ઈમેઈલ પહેલેથી રજિસ્ટર છે. ઉપર "Continue with Google" અથવા નીચે Passwordless Email Link થી સીધું લોગિન કરો.'
+          : 'This email is already registered. Tap "Continue with Google" or use Passwordless Email Link.'
+      );
     }
     if (code === 'auth/too-many-requests') {
-      return lang === 'gu'
-        ? 'ઘણા પ્રયાસો થયા છે. થોડી સેકન્ડ પછી ફરી પ્રયાસ કરો અથવા Google થી લોગિન કરો.'
-        : 'Too many attempts. Please wait a moment and tap Continue with Google.';
+      return withCode(
+        lang === 'gu'
+          ? 'ઘણા પ્રયાસો થયા છે. થોડી સેકન્ડ પછી ફરી પ્રયાસ કરો.'
+          : 'Too many attempts. Please wait a moment and try again.'
+      );
     }
     if (code === 'auth/operation-not-allowed') {
       setShowEmailProviderGuide(true);
-      return 'Email/Password sign-in is disabled in Firebase Console. Tap "Continue with Google" above for instant 1-tap Gmail login.';
+      return withCode(
+        'Email/Password or Email Link sign-in is disabled in Firebase Console. Enable it under Authentication -> Sign-in method -> Email/Password, or use Continue with Google.'
+      );
     }
     if (code === 'auth/internal-error') {
-      return 'Sign-in window could not complete in this container. Please tap Continue with Google again or open in Chrome.';
+      return withCode('Sign-in window could not complete in this container. Open in Chrome or use Passwordless Email Link.');
     }
-    return rawMsg || 'Sign-in could not be completed. Please try again.';
+    return withCode(rawMsg || 'Sign-in could not be completed. Please try again.');
   };
 
   useEffect(() => {
     let active = true;
-    getRedirectResult(auth)
-      .catch((err) => {
+    const finishPendingAuth = async () => {
+      try {
+        if (typeof window !== 'undefined' && isSignInWithEmailLink(auth, window.location.href)) {
+          const savedEmail = window.localStorage.getItem('medi_locator_email_link_pending') || '';
+          if (savedEmail) {
+            await signInWithEmailLink(auth, savedEmail, window.location.href);
+            window.localStorage.removeItem('medi_locator_email_link_pending');
+            window.history.replaceState({}, document.title, window.location.pathname);
+            return;
+          } else if (active) {
+            setPendingEmailLinkConfirm(true);
+            setInfo('Tap your email address below to finish signing in with your Gmail link.');
+          }
+        }
+        await getRedirectResult(auth);
+      } catch (err) {
         if (!active) return;
         const msg = formatFriendlyAuthError(err);
         if (msg) setError(msg);
-      })
-      .finally(() => {
+      } finally {
         if (active) setResolvingRedirect(false);
-      });
+      }
+    };
+    void finishPendingAuth();
     return () => {
       active = false;
     };
@@ -150,6 +193,15 @@ export const AuthScreen: React.FC = () => {
     setUnauthorizedDomain(null);
     setWebViewDetected(false);
 
+    if (isAndroidWebView) {
+      setWebViewDetected(true);
+      setBusy(false);
+      setError(
+        'Google blocks "Continue with Google" inside embedded Android WebView APKs (disallowed_useragent). Tap "Open in Chrome to Sign In" below, or use Passwordless Gmail Link / Email Sign-In inside the APK.'
+      );
+      return;
+    }
+
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
 
@@ -160,12 +212,6 @@ export const AuthScreen: React.FC = () => {
 
     let redirecting = false;
     try {
-      if (isAndroidWebView) {
-        setWebViewDetected(true);
-        redirecting = true;
-        await signInWithRedirect(auth, provider);
-        return;
-      }
       await signInWithPopup(auth, provider);
     } catch (err: any) {
       const code = String(err?.code || '');
@@ -193,6 +239,68 @@ export const AuthScreen: React.FC = () => {
       if (!redirecting) {
         setBusy(false);
       }
+    }
+  };
+
+  const handleSendPasswordlessLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetEmail = emailLinkEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      setError('Enter a valid Gmail / email address to receive your passwordless login link.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setInfo(null);
+    setShowEmailProviderGuide(false);
+    setUnauthorizedDomain(null);
+    try {
+      if (pendingEmailLinkConfirm && typeof window !== 'undefined' && isSignInWithEmailLink(auth, window.location.href)) {
+        await signInWithEmailLink(auth, targetEmail, window.location.href);
+        window.localStorage.removeItem('medi_locator_email_link_pending');
+        window.history.replaceState({}, document.title, window.location.pathname);
+        setPendingEmailLinkConfirm(false);
+        return;
+      }
+
+      const redirectUrl = typeof window !== 'undefined' ? window.location.origin : `https://${firebaseConfig.authDomain}`;
+      await sendSignInLinkToEmail(auth, targetEmail, {
+        url: redirectUrl,
+        handleCodeInApp: true,
+      });
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('medi_locator_email_link_pending', targetEmail);
+      }
+      setInfo(
+        `1-Tap passwordless login link sent to ${targetEmail}. Open your Gmail inbox and tap the link to sign in without a password.`
+      );
+    } catch (err: any) {
+      const msg = formatFriendlyAuthError(err);
+      if (msg) setError(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSendPasswordReset = async () => {
+    const targetEmail = (email || emailLinkEmail).trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      setError('Enter your email address in the Email box first, then tap Set / Reset Password.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setInfo(null);
+    try {
+      await sendPasswordResetEmail(auth, targetEmail);
+      setInfo(
+        `Password setup/reset email sent to ${targetEmail}. After setting your password once from Gmail, you can sign in directly inside any Android APK.`
+      );
+    } catch (err: any) {
+      const msg = formatFriendlyAuthError(err);
+      if (msg) setError(msg);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -333,6 +441,16 @@ export const AuthScreen: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {authModalOpen && !needsEmailVerification && (
+            <button
+              type="button"
+              onClick={() => closeAuthModal()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-teal-700 cursor-pointer"
+            >
+              ← Use App Directly (No Login)
+            </button>
+          )}
+
           {/* Language Switcher */}
           <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
             {(['en', 'gu', 'hi'] as AppLanguage[]).map((code) => (
@@ -634,8 +752,38 @@ export const AuthScreen: React.FC = () => {
               </span>
             </div>
 
+            {/* Passwordless Gmail Link Sign-In (Works without remembering a password) */}
+            <form onSubmit={handleSendPasswordlessLink} className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-900">
+                  {pendingEmailLinkConfirm
+                    ? 'Confirm Email to Finish Link Login'
+                    : 'Passwordless Gmail Login Link (No Password)'}
+                </span>
+                <Mail className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={emailLinkEmail}
+                  onChange={(e) => setEmailLinkEmail(e.target.value)}
+                  placeholder="Enter your Gmail (e.g. name@gmail.com)"
+                  className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                >
+                  {pendingEmailLinkConfirm ? 'Complete Sign-In' : 'Send Login Link'}
+                </button>
+              </div>
+            </form>
+
             {/* Optional Staff / Email-Password Section */}
-            <div className="mt-5 pt-4 border-t border-slate-100">
+            <div className="mt-4 pt-4 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => {
@@ -647,7 +795,7 @@ export const AuthScreen: React.FC = () => {
               >
                 {showEmailForm
                   ? 'Hide Email & Password Sign-In ▲'
-                  : 'Staff or Email / Password Sign-In (Optional) ▼'}
+                  : 'Staff or Email / Password Sign-In (APK Direct) ▼'}
               </button>
 
               {showEmailForm && (
@@ -767,6 +915,17 @@ export const AuthScreen: React.FC = () => {
                       {mode === 'register' ? <UserPlus className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
                       {busy ? 'Please wait...' : mode === 'register' ? t('createWorkspaceBtn') : t('signInBtn')}
                     </button>
+
+                    {mode === 'login' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSendPasswordReset()}
+                        className="w-full text-center text-[11px] font-semibold text-teal-700 hover:text-teal-800 cursor-pointer py-1"
+                      >
+                        Set or Reset Password via Gmail (Recommended for WebView APK)
+                      </button>
+                    )}
                   </form>
                 </div>
               )}

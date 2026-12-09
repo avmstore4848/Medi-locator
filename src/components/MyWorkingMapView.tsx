@@ -31,6 +31,7 @@ import {
   formatTelLink,
   formatWhatsAppLink,
 } from '../lib/geo';
+import { FreeIndiaMap, FreeMapMarker } from './FreeIndiaMap';
 
 interface MyWorkingMapViewProps {
   onSelectMedical: (med: MedicalStore) => void;
@@ -447,13 +448,40 @@ export const MyWorkingMapView: React.FC<MyWorkingMapViewProps> = ({
               )}
             </GoogleMap>
           ) : (
-            <div className="h-full flex items-center justify-center p-6 text-center text-xs text-slate-500">
-              Google Maps API Key Required to display your working map.
-            </div>
+            <FreeIndiaMap
+              center={
+                filteredStores.length === 1
+                  ? { lat: filteredStores[0].lat, lng: filteredStores[0].lng }
+                  : GUJARAT_DEFAULT_CENTER
+              }
+              zoom={filteredStores.length === 1 ? 14 : 7}
+              fitMarkersBounds={filteredStores.length > 1}
+              selectedMarkerId={selectedStore?.medicalId || null}
+              onMarkerClick={(marker) => {
+                const found = filteredStores.find((s) => s.medicalId === marker.id);
+                if (found) setSelectedStore(found);
+              }}
+              markers={filteredStores.map(
+                (store): FreeMapMarker => ({
+                  id: store.medicalId,
+                  lat: store.lat,
+                  lng: store.lng,
+                  title: store.name,
+                  subtitle: `${store.visitCount} visits`,
+                  address: store.address,
+                  phone: store.phone,
+                  color: getPinColor(store),
+                  directionsUrl:
+                    store.mapsLink ||
+                    buildGoogleMapsDirectionsUrl(store.lat, store.lng, store.placeId, store.name),
+                  zIndexOffset: 120,
+                })
+              )}
+            />
           )}
 
           {/* Map Legend */}
-          <div className="absolute bottom-3 left-3 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-[11px] text-slate-700 shadow-sm flex flex-wrap items-center gap-3">
+          <div className="absolute bottom-3 left-3 z-[450] rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-[11px] text-slate-700 shadow-sm flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" /> {t('visitedWorking')}
             </span>

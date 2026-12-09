@@ -7,12 +7,18 @@ import { INDIA_STATES_AND_DISTRICTS, getDistrictsForState, getStateCenter } from
 import { getTalukasForDistrict } from '../data/indiaGeoHierarchy';
 import {
   BUSINESS_CATEGORY_LABELS,
+  extractCoordsFromMapsUrlClient,
   findDuplicateMedical,
   validateIndianPhone,
   validatePincode,
 } from '../lib/geo';
-import { matchIndianStateName, triggerQuotaEventIfNeeded } from '../lib/placesHelpers';
+import {
+  matchIndianStateName,
+  reverseGeocodeIndiaZeroQuota,
+  triggerQuotaEventIfNeeded,
+} from '../lib/placesHelpers';
 import { formatFirestoreErrorMessage } from '../lib/firebase';
+import { FreeIndiaMap } from './FreeIndiaMap';
 
 interface AddMedicalModalProps {
   prefill?: Partial<MedicalStore>;
@@ -67,35 +73,47 @@ export const AddMedicalModal: React.FC<AddMedicalModalProps> = ({ prefill, onClo
   }, [name, phone, placeId, lat, lng, city, activeMedicals]);
 
   const reverseGeocodeCoords = async (targetLat: number, targetLng: number) => {
-    if (!firebaseUser) return;
     setGeocodingCoords(true);
     try {
-      const token = await firebaseUser.getIdToken();
-      const res = await fetch('/api/maps/reverse-geocode', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ lat: targetLat, lng: targetLng }),
-      });
-      if (res.status === 429) {
-        triggerQuotaEventIfNeeded({ status: 429 });
-        return;
+      if (firebaseUser) {
+        const token = await firebaseUser.getIdToken();
+        const res = await fetch('/api/maps/reverse-geocode', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ lat: targetLat, lng: targetLng }),
+        });
+        if (res.status === 429) {
+          triggerQuotaEventIfNeeded({ status: 429 });
+          return;
+        }
+        if (res.ok) {
+          const data = await res.json();
+          if (data.status === 'RESOURCE_EXHAUSTED') {
+            triggerQuotaEventIfNeeded({ status: 'RESOURCE_EXHAUSTED' });
+            return;
+          }
+          if (data.found) {
+            if (data.formattedAddress && !address) setAddress(data.formattedAddress);
+            if (data.placeId) setPlaceId(data.placeId);
+            if (data.state) setStateVal(matchIndianStateName(data.state));
+            if (data.district) setDistrict(data.district);
+            if (data.city) setCity(data.city);
+            if (data.pincode) setPincode(data.pincode);
+            return;
+          }
+        }
       }
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.status === 'RESOURCE_EXHAUSTED') {
-        triggerQuotaEventIfNeeded({ status: 'RESOURCE_EXHAUSTED' });
-        return;
-      }
-      if (data.found) {
-        if (data.formattedAddress && !address) setAddress(data.formattedAddress);
-        if (data.placeId) setPlaceId(data.placeId);
-        if (data.state) setStateVal(matchIndianStateName(data.state));
-        if (data.district) setDistrict(data.district);
-        if (data.city) setCity(data.city);
-        if (data.pincode) setPincode(data.pincode);
+
+      const rev = await reverseGeocodeIndiaZeroQuota(targetLat, targetLng);
+      if (rev) {
+        if (rev.label && !address) setAddress(rev.label);
+        if (rev.state) setStateVal(matchIndianStateName(rev.state));
+        if (rev.district) setDistrict(rev.district);
+        if (rev.city) setCity(rev.city);
+        if (rev.pincode) setPincode(rev.pincode);
       }
     } catch {
       // non-fatal helper
@@ -105,11 +123,32 @@ export const AddMedicalModal: React.FC<AddMedicalModalProps> = ({ prefill, onClo
   };
 
   const handleResolveLink = async () => {
-    if (!firebaseUser || !mapsLinkInput.trim()) return;
+    if (!mapsLinkInput.trim()) return;
     setResolvingLink(true);
     setError(null);
     setInfoMsg(null);
     try {
+      if (!firebaseUser) {
+        const clientCoords = extractCoordsFromMapsUrlClient(mapsLinkInput.trim());
+        setSource('MAPS_LINK');
+        if (clientCoords.placeName && !name) {
+          setName(clientCoords.placeName);
+        }
+        if (typeof clientCoords.lat === 'number' && typeof clientCoords.lng === 'number') {
+          setLat(clientCoords.lat);
+          setLng(clientCoords.lng);
+          setInfoMsg(
+            `Extracted coordinates (${clientCoords.lat.toFixed(5)}, ${clientCoords.lng.toFixed(5)}). Auto-filling address…`
+          );
+          await reverseGeocodeCoords(clientCoords.lat, clientCoords.lng);
+        } else {
+          setInfoMsg(
+            'Google Maps link saved. Paste a full maps.google.com URL with @lat,lng or tap the map below to set exact coordinates.'
+          );
+        }
+        return;
+      }
+
       const token = await firebaseUser.getIdToken();
       const res = await fetch('/api/maps/resolve-link', {
         method: 'POST',
@@ -440,17 +479,17 @@ export const AddMedicalModal: React.FC<AddMedicalModalProps> = ({ prefill, onClo
             </div>
 
             {/* Interactive Map Location Picker */}
-            {mapsApiKey && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-slate-700">
-                    Click on map to pick exact store coordinates {geocodingCoords ? '(Resolving address…)' : ''}
-                  </span>
-                  <span className="font-mono tabular-nums text-slate-500">
-                    {lat.toFixed(5)}, {lng.toFixed(5)}
-                  </span>
-                </div>
-                <div className="h-52 rounded-lg border border-slate-200 overflow-hidden bg-slate-100">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-slate-700">
+                  Click on map to pick exact store coordinates {geocodingCoords ? '(Resolving address…)' : ''}
+                </span>
+                <span className="font-mono tabular-nums text-slate-500">
+                  {lat.toFixed(5)}, {lng.toFixed(5)}
+                </span>
+              </div>
+              <div className="h-52 rounded-lg border border-slate-200 overflow-hidden bg-slate-100">
+                {mapsApiKey ? (
                   <GoogleMap
                     mapId="DEMO_MAP_ID"
                     defaultCenter={{ lat, lng }}
@@ -472,9 +511,29 @@ export const AddMedicalModal: React.FC<AddMedicalModalProps> = ({ prefill, onClo
                       <Pin background="#0D9488" borderColor="#FFFFFF" glyphColor="#FFFFFF" />
                     </AdvancedMarker>
                   </GoogleMap>
-                </div>
+                ) : (
+                  <FreeIndiaMap
+                    center={{ lat, lng }}
+                    zoom={stateVal ? 10 : 5}
+                    interactivePinMode
+                    onMapClick={(clickedLat, clickedLng) => {
+                      setLat(clickedLat);
+                      setLng(clickedLng);
+                      void reverseGeocodeCoords(clickedLat, clickedLng);
+                    }}
+                    markers={[
+                      {
+                        id: 'picked_store',
+                        lat,
+                        lng,
+                        title: name || 'Selected Store Location',
+                        color: '#0D9488',
+                      },
+                    ]}
+                  />
+                )}
               </div>
-            )}
+            </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Notes</label>

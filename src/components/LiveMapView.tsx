@@ -27,6 +27,7 @@ import { getDistrictCenter } from '../data/indiaGeoHierarchy';
 import {
   buildGoogleMapsDirectionsUrl,
   calculateDistanceKm,
+  detectDeviceGps,
   findDuplicateMedical,
   formatTelLink,
 } from '../lib/geo';
@@ -39,6 +40,7 @@ import {
   triggerQuotaEventIfNeeded,
 } from '../lib/placesHelpers';
 import { formatFirestoreErrorMessage } from '../lib/firebase';
+import { FreeIndiaMap, FreeMapMarker } from './FreeIndiaMap';
 
 interface LiveMapViewProps {
   onSelectMedical: (med: MedicalStore) => void;
@@ -151,29 +153,21 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
     return () => clearTimeout(timer);
   }, [placesLib, searchText]);
 
-  const handleUseMyLocation = () => {
-    if (!navigator.geolocation) {
-      setMapNotice('Location services are not supported by your browser.');
-      return;
-    }
+  const handleUseMyLocation = async () => {
     setLocating(true);
     setMapNotice(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const loc = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setUserLocation(loc);
-        setLocating(false);
-        if (map) {
-          map.panTo(loc);
-          map.setZoom(13);
-        }
-      },
-      (err) => {
-        setLocating(false);
-        setMapNotice(err.message || 'Unable to detect current location. Check browser location permission.');
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+    try {
+      const loc = await detectDeviceGps();
+      setUserLocation(loc);
+      setLocating(false);
+      if (map) {
+        map.panTo(loc);
+        map.setZoom(13);
+      }
+    } catch (err: any) {
+      setLocating(false);
+      setMapNotice(err?.message || 'Unable to detect current location. Check browser location permission.');
+    }
   };
 
   const handleStopScan = () => {
@@ -183,7 +177,6 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
   };
 
   const handleSearchGooglePharmacies = async (centerOverride?: { lat: number; lng: number }, queryOverride?: string) => {
-    if (!placesLib) return;
     if (scanSignalRef.current) scanSignalRef.current.cancelled = true;
     const signal = { cancelled: false };
     scanSignalRef.current = signal;
@@ -316,17 +309,6 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
       setSavingPlaceId(null);
     }
   };
-
-  if (!mapsApiKey) {
-    return (
-      <div className="rounded-xl border border-slate-200 bg-white p-8 text-center">
-        <p className="text-sm font-semibold text-slate-900">Google Maps API Key Not Configured</p>
-        <p className="mt-1 text-xs text-slate-500">
-          Set <code className="font-mono">VITE_GOOGLE_MAPS_API_KEY</code> in AI Studio Secrets to enable the Live India Map.
-        </p>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-4">
@@ -518,167 +500,238 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
       {/* Map + Inside-Map Medical List Split Grid */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         <div className="xl:col-span-8 relative rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[440px] lg:h-[580px]">
-          <GoogleMap
-            mapId="DEMO_MAP_ID"
-            defaultCenter={INDIA_CENTER}
-            defaultZoom={5}
-            gestureHandling="greedy"
-            internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
-            style={{ width: '100%', height: '100%' }}
-          >
-            {/* Current User Location Marker */}
-            {userLocation && (
-              <AdvancedMarker position={userLocation} title="Your Current Location">
-                <Pin background="#0F172A" borderColor="#FFFFFF" glyphColor="#FFFFFF" scale={0.9} />
-              </AdvancedMarker>
-            )}
-
-            {/* Clustered Saved Workspace Medical Markers */}
-            {filteredSaved.map((store) => (
-              <AdvancedMarker
-                key={store.medicalId}
-                position={{ lat: store.lat, lng: store.lng }}
-                title={store.name}
-                ref={(marker) => setSavedMarkerRef(marker, store.medicalId)}
-                onClick={() => setSelected({ kind: 'SAVED', store })}
+          {mapsApiKey ? (
+            <>
+              <GoogleMap
+                mapId="DEMO_MAP_ID"
+                defaultCenter={INDIA_CENTER}
+                defaultZoom={5}
+                gestureHandling="greedy"
+                internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
+                style={{ width: '100%', height: '100%' }}
               >
-                <Pin
-                  background={store.isFavorite ? '#D97706' : '#0D9488'}
-                  borderColor="#FFFFFF"
-                  glyphColor="#FFFFFF"
-                />
-              </AdvancedMarker>
-            ))}
+                {/* Current User Location Marker */}
+                {userLocation && (
+                  <AdvancedMarker position={userLocation} title="Your Current Location">
+                    <Pin background="#0F172A" borderColor="#FFFFFF" glyphColor="#FFFFFF" scale={0.9} />
+                  </AdvancedMarker>
+                )}
 
-            {/* Google-Discovered Pharmacy Markers */}
-            {showDiscovered &&
-              discovered.map((p) => (
-                <AdvancedMarker
-                  key={`disc_${p.placeId}`}
-                  position={{ lat: p.lat, lng: p.lng }}
-                  title={p.name}
-                  onClick={() => setSelected({ kind: 'DISCOVERED', store: p })}
-                >
-                  <Pin background="#2563EB" borderColor="#FFFFFF" glyphColor="#FFFFFF" scale={0.9} />
-                </AdvancedMarker>
-              ))}
+                {/* Clustered Saved Workspace Medical Markers */}
+                {filteredSaved.map((store) => (
+                  <AdvancedMarker
+                    key={store.medicalId}
+                    position={{ lat: store.lat, lng: store.lng }}
+                    title={store.name}
+                    ref={(marker) => setSavedMarkerRef(marker, store.medicalId)}
+                    onClick={() => setSelected({ kind: 'SAVED', store })}
+                  >
+                    <Pin
+                      background={store.isFavorite ? '#D97706' : '#0D9488'}
+                      borderColor="#FFFFFF"
+                      glyphColor="#FFFFFF"
+                    />
+                  </AdvancedMarker>
+                ))}
 
-            {/* InfoWindow */}
-            {selected && (
-              <InfoWindow
-                position={{ lat: selected.store.lat, lng: selected.store.lng }}
-                onCloseClick={() => setSelected(null)}
-              >
-                {selected.kind === 'SAVED' ? (
-                  <div className="max-w-xs p-1 space-y-2 text-xs text-slate-800">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="font-bold text-slate-900 text-sm">{selected.store.name}</div>
-                      {selected.store.isFavorite && <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500 shrink-0" />}
-                    </div>
-                    <p className="text-slate-600">{selected.store.address}</p>
-                    <p className="font-mono text-slate-700">{selected.store.phone}</p>
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      <a
-                        href={formatTelLink(selected.store.phone)}
-                        className="inline-flex items-center gap-1 rounded bg-teal-600 px-2.5 py-1 text-[11px] font-semibold text-white"
-                      >
-                        <Phone className="w-3 h-3" /> {t('call')}
-                      </a>
-                      <a
-                        href={
-                          selected.store.mapsLink ||
-                          buildGoogleMapsDirectionsUrl(selected.store.lat, selected.store.lng, selected.store.placeId, selected.store.name)
-                        }
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-800"
-                      >
-                        <Navigation className="w-3 h-3 text-blue-600" /> {t('navigate')}
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSelectMedical(selected.store);
-                          setSelected(null);
-                        }}
-                        className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-teal-700 cursor-pointer"
-                      >
-                        <ExternalLink className="w-3 h-3" /> {t('profile')}
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="max-w-xs p-1 space-y-2 text-xs text-slate-800">
-                    <div className="font-bold text-slate-900 text-sm">{selected.store.name}</div>
-                    <p className="text-slate-600">{selected.store.address}</p>
-                    {selected.store.phone && <p className="font-mono text-slate-700">{selected.store.phone}</p>}
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {findDuplicateMedical(
-                        {
-                          name: selected.store.name,
-                          phone: selected.store.phone || '',
-                          placeId: selected.store.placeId,
-                          lat: selected.store.lat,
-                          lng: selected.store.lng,
-                          city: selected.store.city,
-                        },
-                        activeMedicals
-                      ) ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> {t('alreadySaved')}
-                        </span>
-                      ) : (
-                        permissions.canAddMedical && (
+                {/* Google-Discovered Pharmacy Markers */}
+                {showDiscovered &&
+                  discovered.map((p) => (
+                    <AdvancedMarker
+                      key={`disc_${p.placeId}`}
+                      position={{ lat: p.lat, lng: p.lng }}
+                      title={p.name}
+                      onClick={() => setSelected({ kind: 'DISCOVERED', store: p })}
+                    >
+                      <Pin background="#2563EB" borderColor="#FFFFFF" glyphColor="#FFFFFF" scale={0.9} />
+                    </AdvancedMarker>
+                  ))}
+
+                {/* InfoWindow */}
+                {selected && (
+                  <InfoWindow
+                    position={{ lat: selected.store.lat, lng: selected.store.lng }}
+                    onCloseClick={() => setSelected(null)}
+                  >
+                    {selected.kind === 'SAVED' ? (
+                      <div className="max-w-xs p-1 space-y-2 text-xs text-slate-800">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-bold text-slate-900 text-sm">{selected.store.name}</div>
+                          {selected.store.isFavorite && <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500 shrink-0" />}
+                        </div>
+                        <p className="text-slate-600">{selected.store.address}</p>
+                        <p className="font-mono text-slate-700">{selected.store.phone}</p>
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          <a
+                            href={formatTelLink(selected.store.phone)}
+                            className="inline-flex items-center gap-1 rounded bg-teal-600 px-2.5 py-1 text-[11px] font-semibold text-white"
+                          >
+                            <Phone className="w-3 h-3" /> {t('call')}
+                          </a>
+                          <a
+                            href={
+                              selected.store.mapsLink ||
+                              buildGoogleMapsDirectionsUrl(selected.store.lat, selected.store.lng, selected.store.placeId, selected.store.name)
+                            }
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-800"
+                          >
+                            <Navigation className="w-3 h-3 text-blue-600" /> {t('navigate')}
+                          </a>
                           <button
                             type="button"
-                            disabled={savingPlaceId === selected.store.placeId}
-                            onClick={() => void handleSaveDiscovered(selected.store)}
-                            className="inline-flex items-center gap-1 rounded bg-teal-600 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                            onClick={() => {
+                              onSelectMedical(selected.store);
+                              setSelected(null);
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-teal-700 cursor-pointer"
                           >
-                            <Plus className="w-3 h-3" />
-                            {savingPlaceId === selected.store.placeId ? 'Saving…' : t('saveToWorkspace')}
+                            <ExternalLink className="w-3 h-3" /> {t('profile')}
                           </button>
-                        )
-                      )}
-                      <a
-                        href={
-                          selected.store.mapsUri ||
-                          buildGoogleMapsDirectionsUrl(selected.store.lat, selected.store.lng, selected.store.placeId, selected.store.name)
-                        }
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-800"
-                      >
-                        <Navigation className="w-3 h-3 text-blue-600" /> {t('navigate')}
-                      </a>
-                    </div>
-                  </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="max-w-xs p-1 space-y-2 text-xs text-slate-800">
+                        <div className="font-bold text-slate-900 text-sm">{selected.store.name}</div>
+                        <p className="text-slate-600">{selected.store.address}</p>
+                        {selected.store.phone && <p className="font-mono text-slate-700">{selected.store.phone}</p>}
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {findDuplicateMedical(
+                            {
+                              name: selected.store.name,
+                              phone: selected.store.phone || '',
+                              placeId: selected.store.placeId,
+                              lat: selected.store.lat,
+                              lng: selected.store.lng,
+                              city: selected.store.city,
+                            },
+                            activeMedicals
+                          ) ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> {t('alreadySaved')}
+                            </span>
+                          ) : (
+                            permissions.canAddMedical && (
+                              <button
+                                type="button"
+                                disabled={savingPlaceId === selected.store.placeId}
+                                onClick={() => void handleSaveDiscovered(selected.store)}
+                                className="inline-flex items-center gap-1 rounded bg-teal-600 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                                {savingPlaceId === selected.store.placeId ? 'Saving…' : t('saveToWorkspace')}
+                              </button>
+                            )
+                          )}
+                          <a
+                            href={
+                              selected.store.mapsUri ||
+                              buildGoogleMapsDirectionsUrl(selected.store.lat, selected.store.lng, selected.store.placeId, selected.store.name)
+                            }
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-800"
+                          >
+                            <Navigation className="w-3 h-3 text-blue-600" /> {t('navigate')}
+                          </a>
+                        </div>
+                      </div>
+                    )}
+                  </InfoWindow>
                 )}
-              </InfoWindow>
-            )}
-          </GoogleMap>
+              </GoogleMap>
 
-          {/* Compact Map Legend */}
-          <div className="absolute bottom-3 left-3 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-[11px] text-slate-700 shadow-sm flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-teal-600 inline-block" /> Saved Store
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-amber-600 inline-block" /> Favorite
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" /> Google Places
-            </span>
-            {discovered.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowDiscovered((s) => !s)}
-                className="text-blue-700 font-semibold underline cursor-pointer"
-              >
-                {showDiscovered ? 'Hide Google Pins' : 'Show Google Pins'}
-              </button>
-            )}
-          </div>
+              {/* Compact Map Legend */}
+              <div className="absolute bottom-3 left-3 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-[11px] text-slate-700 shadow-sm flex flex-wrap items-center gap-3">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-teal-600 inline-block" /> Saved Store
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-600 inline-block" /> Favorite
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" /> Google Places
+                </span>
+                {discovered.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowDiscovered((s) => !s)}
+                    className="text-blue-700 font-semibold underline cursor-pointer"
+                  >
+                    {showDiscovered ? 'Hide Google Pins' : 'Show Google Pins'}
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <FreeIndiaMap
+              center={
+                userLocation ||
+                (districtFilter && stateFilter
+                  ? getDistrictCenter(stateFilter, districtFilter)
+                  : stateFilter
+                    ? getStateCenter(stateFilter)
+                    : INDIA_CENTER)
+              }
+              zoom={userLocation ? 12 : districtFilter ? 10 : stateFilter ? 7 : 5}
+              userLocation={userLocation ? { ...userLocation, label: 'Your Current Location' } : null}
+              fitMarkersBounds={!userLocation && filteredSaved.length + (showDiscovered ? discovered.length : 0) > 1}
+              selectedMarkerId={
+                selected
+                  ? selected.kind === 'SAVED'
+                    ? selected.store.medicalId
+                    : `disc_${selected.store.placeId}`
+                  : null
+              }
+              onMarkerClick={(marker) => {
+                if (marker.id.startsWith('disc_')) {
+                  const pid = marker.id.replace('disc_', '');
+                  const found = discovered.find((d) => d.placeId === pid);
+                  if (found) setSelected({ kind: 'DISCOVERED', store: found });
+                } else {
+                  const found = filteredSaved.find((s) => s.medicalId === marker.id);
+                  if (found) setSelected({ kind: 'SAVED', store: found });
+                }
+              }}
+              markers={[
+                ...filteredSaved.map(
+                  (store): FreeMapMarker => ({
+                    id: store.medicalId,
+                    lat: store.lat,
+                    lng: store.lng,
+                    title: store.name,
+                    subtitle: store.isFavorite ? 'Favorite Store' : 'Saved Store',
+                    address: store.address,
+                    phone: store.phone,
+                    color: store.isFavorite ? '#D97706' : '#0D9488',
+                    directionsUrl:
+                      store.mapsLink ||
+                      buildGoogleMapsDirectionsUrl(store.lat, store.lng, store.placeId, store.name, userLocation),
+                    zIndexOffset: 140,
+                  })
+                ),
+                ...(showDiscovered
+                  ? discovered.map(
+                      (p): FreeMapMarker => ({
+                        id: `disc_${p.placeId}`,
+                        lat: p.lat,
+                        lng: p.lng,
+                        title: p.name,
+                        subtitle: 'Discovered Pharmacy',
+                        address: p.address,
+                        phone: p.phone,
+                        color: '#2563EB',
+                        directionsUrl:
+                          p.mapsUri ||
+                          buildGoogleMapsDirectionsUrl(p.lat, p.lng, p.placeId, p.name, userLocation),
+                        zIndexOffset: 100,
+                      })
+                    )
+                  : []),
+              ]}
+            />
+          )}
         </div>
 
         {/* Inside-Map Medical Store List Panel */}

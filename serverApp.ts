@@ -15,6 +15,7 @@ import {
   fetchDistrictBoundaryGeoJson,
   resolvePincodeBatchCoords,
 } from './serverDistrictAtlas.ts';
+import { scanOpenStreetMapStores, ScanCategory } from './serverOsmScanner.ts';
 
 dotenv.config();
 
@@ -217,12 +218,30 @@ export function createApiApp(): express.Express {
     res.json({ mapsApiKey });
   });
 
+  const geoRateMap = new Map<string, { count: number; resetAt: number }>();
+  function checkGeoRateLimit(req: Request, res: Response, next: NextFunction) {
+    const ip = req.ip || 'unknown';
+    const now = Date.now();
+    const entry = geoRateMap.get(ip);
+    if (!entry || now > entry.resetAt) {
+      geoRateMap.set(ip, { count: 1, resetAt: now + 60_000 });
+      next();
+      return;
+    }
+    if (entry.count >= 90) {
+      res.status(429).json({ error: 'Too many geographic lookups. Please wait a moment.' });
+      return;
+    }
+    entry.count++;
+    next();
+  }
+
   const geoResolveCache = new Map<
     string,
     { lat: number; lng: number; label: string; pincode?: string; district?: string; state?: string } | null
   >();
 
-  app.get('/api/geo/resolve', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.get('/api/geo/resolve', checkGeoRateLimit, async (req: Request, res) => {
     try {
       const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
       if (!q || q.length < 2) {
@@ -346,7 +365,7 @@ export function createApiApp(): express.Express {
     { label: string; city?: string; district?: string; state?: string; pincode?: string } | null
   >();
 
-  app.get('/api/geo/reverse', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.get('/api/geo/reverse', checkGeoRateLimit, async (req: Request, res) => {
     try {
       const lat = Number(req.query.lat);
       const lng = Number(req.query.lng);
@@ -436,7 +455,7 @@ export function createApiApp(): express.Express {
     }
   });
 
-  app.get('/api/pincodes/search', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.get('/api/pincodes/search', checkGeoRateLimit, async (req: Request, res) => {
     try {
       const state = typeof req.query.state === 'string' ? req.query.state : '';
       const district = typeof req.query.district === 'string' ? req.query.district : '';
@@ -451,7 +470,7 @@ export function createApiApp(): express.Express {
 
   const GEO_CACHE_DIR = path.resolve(DATA_DIR, 'geo_cache');
 
-  app.get('/api/geo/boundary', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.get('/api/geo/boundary', checkGeoRateLimit, async (req: Request, res) => {
     try {
       const state = typeof req.query.state === 'string' ? req.query.state.trim() : '';
       const district = typeof req.query.district === 'string' ? req.query.district.trim() : '';
@@ -474,7 +493,7 @@ export function createApiApp(): express.Express {
     }
   });
 
-  app.get('/api/geo/district-atlas', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.get('/api/geo/district-atlas', checkGeoRateLimit, async (req: Request, res) => {
     try {
       const state = typeof req.query.state === 'string' ? req.query.state.trim() : '';
       const district = typeof req.query.district === 'string' ? req.query.district.trim() : '';
@@ -500,7 +519,7 @@ export function createApiApp(): express.Express {
     }
   });
 
-  app.post('/api/geo/resolve-pins', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/geo/resolve-pins', checkGeoRateLimit, async (req: Request, res) => {
     try {
       const state = typeof req.body?.state === 'string' ? req.body.state.trim() : '';
       const district = typeof req.body?.district === 'string' ? req.body.district.trim() : '';
@@ -533,6 +552,44 @@ export function createApiApp(): express.Express {
       res.json({ resolved });
     } catch {
       res.status(500).json({ error: 'Unable to resolve PIN code coordinates' });
+    }
+  });
+
+  app.post('/api/geo/scan-stores', checkGeoRateLimit, async (req: Request, res) => {
+    try {
+      const lat = Number(req.body?.lat);
+      const lng = Number(req.body?.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+        res.status(400).json({ error: 'Valid lat and lng are required' });
+        return;
+      }
+      const radiusKm = Number(req.body?.radiusKm) || 15;
+      const categoryRaw = typeof req.body?.category === 'string' ? req.body.category.trim().toUpperCase() : 'RETAIL_MEDICAL';
+      const allowedCategories = new Set<ScanCategory>([
+        'ALL',
+        'ALL_WHOLESALE',
+        'RETAIL_MEDICAL',
+        'PHARMA_WHOLESALE',
+        'COSMETIC_WHOLESALE',
+        'AYURVEDIC_WHOLESALE',
+      ]);
+      const category: ScanCategory = allowedCategories.has(categoryRaw as ScanCategory)
+        ? (categoryRaw as ScanCategory)
+        : 'RETAIL_MEDICAL';
+      const locationText = typeof req.body?.locationText === 'string' ? req.body.locationText.trim().slice(0, 120) : undefined;
+      const pincode = typeof req.body?.pincode === 'string' ? req.body.pincode.trim().slice(0, 10) : undefined;
+
+      const items = await scanOpenStreetMapStores({
+        lat,
+        lng,
+        radiusKm,
+        category,
+        locationText,
+        pincode,
+      });
+      res.json({ items, source: 'OSM_LIVE' });
+    } catch {
+      res.status(500).json({ error: 'Unable to scan nearby open map data right now' });
     }
   });
 

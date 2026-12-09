@@ -54,6 +54,7 @@ import { computeSha256, findDuplicateMedical, toMillis } from '../lib/geo';
 import { matchIndianStateName, normalizeIndianDistrictName } from '../lib/placesHelpers';
 
 const SUPER_ADMIN_EMAIL = 'avmstore4848@gmail.com';
+const LOCAL_DEVICE_UID = 'local_device';
 const AUTO_BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 interface CachedWorkspaceSnapshot {
@@ -61,6 +62,10 @@ interface CachedWorkspaceSnapshot {
   workspace?: Workspace | null;
   medicals?: MedicalStore[];
   visits?: VisitLog[];
+  backups?: WorkspaceBackup[];
+  recoveryHistory?: RecoveryHistory[];
+  transferLogs?: TransferLog[];
+  activityLogs?: ActivityLog[];
   updatedAtMs?: number;
 }
 
@@ -109,6 +114,71 @@ function writeWorkspaceCache(uid: string, patch: Partial<CachedWorkspaceSnapshot
   } catch {
     // ignore storage quota errors
   }
+}
+
+function buildLocalDeviceSession(): {
+  profile: UserProfile;
+  workspace: Workspace;
+  medicals: MedicalStore[];
+  visits: VisitLog[];
+  backups: WorkspaceBackup[];
+  recoveryHistory: RecoveryHistory[];
+  transferLogs: TransferLog[];
+  activityLogs: ActivityLog[];
+} {
+  const cached = readWorkspaceCache(LOCAL_DEVICE_UID);
+  const displayName = cached?.userProfile?.displayName || 'Direct Device User';
+  const workspaceId = `ws_${LOCAL_DEVICE_UID}`;
+
+  const profile: UserProfile = cached?.userProfile || {
+    uid: LOCAL_DEVICE_UID,
+    email: '',
+    displayName,
+    phone: '',
+    role: 'WORKSPACE_ADMIN',
+    workspaceId,
+    createdAt: null,
+    updatedAt: null,
+  };
+
+  const workspace: Workspace = cached?.workspace || {
+    workspaceId,
+    ownerUid: LOCAL_DEVICE_UID,
+    ownerEmail: '',
+    ownerName: displayName,
+    businessName: 'My Medical Directory',
+    accountStatus: 'APPROVED',
+    trialStartAt: null,
+    trialEndAt: null,
+    approvedAt: null,
+    approvedBy: null,
+    accessExpiresAt: null,
+    lastAutoBackupAt: null,
+    lastBackupStatus: 'IDLE',
+    autoBackupEnabled: true,
+    totalMedicals: cached?.medicals?.length || 0,
+    totalVisits: cached?.visits?.length || 0,
+    settings: {
+      defaultRadiusKm: 10,
+      backupFrequencyHours: 24,
+      requireFollowUpAlert: true,
+      autoSyncEnabled: false,
+      autoSyncMode: 'NOTIFY',
+    },
+    createdAt: null,
+    updatedAt: null,
+  };
+
+  return {
+    profile,
+    workspace,
+    medicals: Array.isArray(cached?.medicals) ? cached.medicals : [],
+    visits: Array.isArray(cached?.visits) ? cached.visits : [],
+    backups: Array.isArray(cached?.backups) ? cached.backups : [],
+    recoveryHistory: Array.isArray(cached?.recoveryHistory) ? cached.recoveryHistory : [],
+    transferLogs: Array.isArray(cached?.transferLogs) ? cached.transferLogs : [],
+    activityLogs: Array.isArray(cached?.activityLogs) ? cached.activityLogs : [],
+  };
 }
 
 function buildQuotaFallbackSession(user: User): {
@@ -183,6 +253,10 @@ interface PendingWorkspaceSetup {
 interface AuthWorkspaceContextValue {
   firebaseUser: User | null;
   authReady: boolean;
+  isLocalGuestMode: boolean;
+  authModalOpen: boolean;
+  openAuthModal: () => void;
+  closeAuthModal: () => void;
   needsEmailVerification: boolean;
   userProfile: UserProfile | null;
   workspace: Workspace | null;
@@ -328,6 +402,11 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
   const [backupAlert, setBackupAlert] = useState<string | null>(null);
   const [quotaFallbackMode, setQuotaFallbackMode] = useState(false);
+  const [isLocalGuestMode, setIsLocalGuestMode] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+
+  const openAuthModal = useCallback(() => setAuthModalOpen(true), []);
+  const closeAuthModal = useCallback(() => setAuthModalOpen(false), []);
 
   const pendingSetupRef = useRef<PendingWorkspaceSetup | null>(null);
   const autoBackupRunningRef = useRef(false);
@@ -346,6 +425,12 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         .catch(() => undefined);
     }
   }, [mapsApiKey]);
+
+  useEffect(() => {
+    const onAuthFailed = () => setMapsApiKey('');
+    window.addEventListener('gmp-auth-failed', onAuthFailed);
+    return () => window.removeEventListener('gmp-auth-failed', onAuthFailed);
+  }, []);
 
   const setPendingSetup = useCallback((setup: PendingWorkspaceSetup) => {
     pendingSetupRef.current = setup;
@@ -548,19 +633,21 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       setSuperAdminSessionToken(null);
 
       if (!user) {
+        const localSession = buildLocalDeviceSession();
+        setIsLocalGuestMode(true);
         setQuotaFallbackMode(false);
         setNeedsEmailVerification(false);
-        setUserProfile(null);
-        setWorkspace(null);
+        setUserProfile(localSession.profile);
+        setWorkspace(localSession.workspace);
         setStaffSelf(null);
-        setMedicals([]);
-        setVisits([]);
+        setMedicals(localSession.medicals);
+        setVisits(localSession.visits);
         setStaffMembers([]);
         setStaffInvites([]);
-        setBackups([]);
-        setRecoveryHistory([]);
-        setTransferLogs([]);
-        setActivityLogs([]);
+        setBackups(localSession.backups);
+        setRecoveryHistory(localSession.recoveryHistory);
+        setTransferLogs(localSession.transferLogs);
+        setActivityLogs(localSession.activityLogs);
         setAuthReady(true);
         return;
       }
@@ -577,14 +664,33 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       if (!activeUser.emailVerified) {
+        setIsLocalGuestMode(false);
         setNeedsEmailVerification(true);
         setAuthReady(true);
         return;
       }
 
       void testConnection();
+      setIsLocalGuestMode(false);
+      setAuthModalOpen(false);
       setNeedsEmailVerification(false);
       setQuotaFallbackMode(false);
+
+      // Immediately pre-hydrate last known local snapshot so business name & saved stores never flash blank while Firestore syncs
+      const cachedSnapshot = readWorkspaceCache(activeUser.uid);
+      if (cachedSnapshot?.userProfile) {
+        setUserProfile((prev) => prev || cachedSnapshot.userProfile!);
+      }
+      if (cachedSnapshot?.workspace) {
+        setWorkspace((prev) => prev || cachedSnapshot.workspace!);
+      }
+      if (Array.isArray(cachedSnapshot?.medicals) && cachedSnapshot.medicals.length > 0) {
+        setMedicals((prev) => (prev.length > 0 ? prev : cachedSnapshot.medicals!));
+      }
+      if (Array.isArray(cachedSnapshot?.visits) && cachedSnapshot.visits.length > 0) {
+        setVisits((prev) => (prev.length > 0 ? prev : cachedSnapshot.visits!));
+      }
+
       try {
         const profile = await bootstrapUserAndWorkspace(activeUser);
         setUserProfile(profile);
@@ -687,8 +793,10 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [firebaseUser, userProfile]);
 
   const isWorkspaceOwner = useMemo(() => {
-    return Boolean(workspace && firebaseUser && workspace.ownerUid === firebaseUser.uid);
-  }, [workspace, firebaseUser]);
+    if (!workspace) return false;
+    if (isLocalGuestMode && workspace.ownerUid === LOCAL_DEVICE_UID) return true;
+    return Boolean(firebaseUser && workspace.ownerUid === firebaseUser.uid);
+  }, [workspace, firebaseUser, isLocalGuestMode]);
 
   const trialDaysRemaining = useMemo(() => {
     if (!workspace) return 0;
@@ -741,7 +849,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Automatically transition expired TRIAL -> PENDING_APPROVAL and notify Super Admin
   useEffect(() => {
-    if (!workspace || !isWorkspaceOwner) return;
+    if (!workspace || !isWorkspaceOwner || !firebaseUser || isLocalGuestMode || quotaFallbackMode) return;
     if (workspace.accountStatus === 'TRIAL') {
       const endMs = toMillis(workspace.trialEndAt);
       if (endMs && Date.now() > endMs + 15_000 && trialNotificationSentRef.current !== workspace.workspaceId) {
@@ -772,7 +880,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         });
       }
     }
-  }, [workspace, isWorkspaceOwner]);
+  }, [workspace, isWorkspaceOwner, firebaseUser, isLocalGuestMode, quotaFallbackMode]);
 
   // Tenant-isolated subcollection listeners (lean limits + local cache fallback)
   useEffect(() => {
@@ -885,31 +993,46 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const activeMedicals = useMemo(() => medicals.filter((m) => !m.isDeleted && !m.isArchived), [medicals]);
   const deletedMedicals = useMemo(() => medicals.filter((m) => m.isDeleted), [medicals]);
 
+  const isLocalOnlyMode = isLocalGuestMode || quotaFallbackMode || !firebaseUser;
+  const activeCacheUid = firebaseUser?.uid || LOCAL_DEVICE_UID;
+  const activeActorUid = firebaseUser?.uid || LOCAL_DEVICE_UID;
+
   const writeActivity = useCallback(
     async (action: string, targetName?: string) => {
-      if (!firebaseUser || !userProfile || !workspace) return;
+      if (!userProfile || !workspace) return;
       const logId = makeId('act');
-      try {
-        await setDoc(doc(db, 'workspaces', workspace.workspaceId, 'activity_logs', logId), {
-          logId,
-          workspaceId: workspace.workspaceId,
-          actorUid: firebaseUser.uid,
-          actorName: userProfile.displayName,
-          actorRole: userProfile.role,
-          action,
-          ...(targetName ? { targetName } : {}),
-          createdAt: serverTimestamp(),
+      const entry: ActivityLog = {
+        logId,
+        workspaceId: workspace.workspaceId,
+        actorUid: activeActorUid,
+        actorName: userProfile.displayName,
+        actorRole: userProfile.role,
+        action,
+        ...(targetName ? { targetName } : {}),
+        createdAt: isLocalOnlyMode ? Timestamp.now() : serverTimestamp(),
+      };
+
+      if (isLocalOnlyMode) {
+        setActivityLogs((prev) => {
+          const next = [entry, ...prev].slice(0, 30);
+          writeWorkspaceCache(activeCacheUid, { activityLogs: next });
+          return next;
         });
+        return;
+      }
+
+      try {
+        await setDoc(doc(db, 'workspaces', workspace.workspaceId, 'activity_logs', logId), entry);
       } catch (err) {
         console.error('Activity log write skipped:', err);
       }
     },
-    [firebaseUser, userProfile, workspace]
+    [userProfile, workspace, activeActorUid, activeCacheUid, isLocalOnlyMode]
   );
 
   const createBackup = useCallback(
     async (backupType: 'AUTO_24H' | 'MANUAL' | 'PRE_RESTORE_SAFETY'): Promise<WorkspaceBackup> => {
-      if (!firebaseUser || !userProfile || !workspace) {
+      if (!userProfile || !workspace) {
         throw new Error('Workspace session is not active.');
       }
       const backupId = makeId('bkp');
@@ -936,6 +1059,45 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const rawJson = JSON.stringify(snapshotPayload);
       const checksum = await computeSha256(rawJson);
 
+      if (isLocalOnlyMode) {
+        const nowTs = Timestamp.now();
+        const localBackup: WorkspaceBackup = {
+          backupId,
+          workspaceId: workspace.workspaceId,
+          backupType,
+          status: 'COMPLETED',
+          checksum,
+          recordCounts: {
+            medicals: medicals.length,
+            visits: visits.length,
+            staff: staffMembers.length,
+          },
+          payload: snapshotPayload,
+          createdBy: activeActorUid,
+          createdByName: userProfile.displayName,
+          createdAt: nowTs,
+        };
+        setBackups((prev) => {
+          const next = [localBackup, ...prev].slice(0, 15);
+          writeWorkspaceCache(activeCacheUid, { backups: next });
+          return next;
+        });
+        setWorkspace((prev) => {
+          if (!prev) return prev;
+          const nextWs: Workspace = {
+            ...prev,
+            lastAutoBackupAt: nowTs,
+            lastBackupStatus: 'COMPLETED',
+            updatedAt: nowTs,
+          };
+          writeWorkspaceCache(activeCacheUid, { workspace: nextWs });
+          return nextWs;
+        });
+        setBackupAlert(null);
+        await writeActivity(`Created ${backupType.toLowerCase()} device backup`, `${medicals.length} stores`);
+        return localBackup;
+      }
+
       // Keep Firestore backup doc under 750KB limit; archive full payload in server vault
       const canInlineInFirestore = rawJson.length < 700_000;
       const backupRecord: WorkspaceBackup = {
@@ -950,7 +1112,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           staff: staffMembers.length,
         },
         ...(canInlineInFirestore ? { payload: snapshotPayload } : {}),
-        createdBy: firebaseUser.uid,
+        createdBy: firebaseUser!.uid,
         createdByName: userProfile.displayName,
         createdAt: serverTimestamp(),
       };
@@ -959,7 +1121,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         await setDoc(doc(db, 'workspaces', workspace.workspaceId, 'backups', backupId), backupRecord);
         // Mirror to local vault on best-effort basis without failing Firestore backup status
         try {
-          const token = await firebaseUser.getIdToken();
+          const token = await firebaseUser!.getIdToken();
           await fetch('/api/backups/save', {
             method: 'POST',
             headers: {
@@ -998,7 +1160,18 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         handleFirestoreError(err, OperationType.WRITE, `workspaces/${workspace.workspaceId}/backups/${backupId}`);
       }
     },
-    [firebaseUser, userProfile, workspace, medicals, visits, staffMembers, writeActivity]
+    [
+      firebaseUser,
+      userProfile,
+      workspace,
+      medicals,
+      visits,
+      staffMembers,
+      isLocalOnlyMode,
+      activeActorUid,
+      activeCacheUid,
+      writeActivity,
+    ]
   );
 
   // Automatic 24-hour backup scheduler (with 6-hour failure cooldown so saves never trigger repeat backups)
@@ -1033,7 +1206,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const addMedical: AuthWorkspaceContextValue['addMedical'] = useCallback(
     async (input) => {
-      if (!firebaseUser || !userProfile || !workspace) throw new Error('Not authenticated.');
+      if (!userProfile || !workspace) throw new Error('Workspace session is not ready.');
       if (!permissions.canAddMedical) throw new Error('You do not have permission to add medical stores.');
 
       const dup = findDuplicateMedical(
@@ -1062,6 +1235,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const safeLng = Number.isFinite(Number(input.lng)) ? Math.max(-180, Math.min(180, Number(input.lng))) : 78.9629;
 
       const medicalId = makeId('med');
+      const nowTs = Timestamp.now();
       const record: MedicalStore = {
         medicalId,
         workspaceId: workspace.workspaceId,
@@ -1088,15 +1262,25 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         deletedAt: null,
         deletedBy: null,
         deletedByName: null,
-        addedBy: firebaseUser.uid,
+        addedBy: activeActorUid,
         addedByName: (userProfile.displayName || 'User').slice(0, 120),
         lastVisitAt: null,
         visitCount: 0,
         source: input.source,
         businessCategory: input.businessCategory || 'RETAIL_MEDICAL',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        createdAt: isLocalOnlyMode ? nowTs : serverTimestamp(),
+        updatedAt: isLocalOnlyMode ? nowTs : serverTimestamp(),
       };
+
+      if (isLocalOnlyMode) {
+        setMedicals((prev) => {
+          const next = [record, ...prev];
+          writeWorkspaceCache(activeCacheUid, { medicals: next });
+          return next;
+        });
+        await writeActivity('Added medical store', record.name);
+        return medicalId;
+      }
 
       const path = `workspaces/${workspace.workspaceId}/medicals/${medicalId}`;
       try {
@@ -1107,7 +1291,16 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         handleFirestoreError(err, OperationType.CREATE, path);
       }
     },
-    [firebaseUser, userProfile, workspace, permissions.canAddMedical, medicals, writeActivity]
+    [
+      userProfile,
+      workspace,
+      permissions.canAddMedical,
+      medicals,
+      activeActorUid,
+      activeCacheUid,
+      isLocalOnlyMode,
+      writeActivity,
+    ]
   );
 
   const updateMedical = useCallback(
@@ -1147,6 +1340,19 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       if (patch.isArchived !== undefined) cleanPatch.isArchived = Boolean(patch.isArchived);
       if (patch.businessCategory !== undefined) cleanPatch.businessCategory = patch.businessCategory;
 
+      if (isLocalOnlyMode) {
+        const nowTs = Timestamp.now();
+        setMedicals((prev) => {
+          const next = prev.map((m) =>
+            m.medicalId === medicalId ? { ...m, ...cleanPatch, updatedAt: nowTs } : m
+          );
+          writeWorkspaceCache(activeCacheUid, { medicals: next });
+          return next;
+        });
+        await writeActivity('Updated medical store', cleanPatch.name || medicalId);
+        return;
+      }
+
       try {
         await updateDoc(doc(db, 'workspaces', workspace.workspaceId, 'medicals', medicalId), {
           ...cleanPatch,
@@ -1157,12 +1363,23 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [workspace, permissions.canEditMedical, writeActivity]
+    [workspace, permissions.canEditMedical, isLocalOnlyMode, activeCacheUid, writeActivity]
   );
 
   const toggleFavorite = useCallback(
     async (medicalId: string, nextVal: boolean) => {
       if (!workspace) return;
+      if (isLocalOnlyMode) {
+        const nowTs = Timestamp.now();
+        setMedicals((prev) => {
+          const next = prev.map((m) =>
+            m.medicalId === medicalId ? { ...m, isFavorite: nextVal, updatedAt: nowTs } : m
+          );
+          writeWorkspaceCache(activeCacheUid, { medicals: next });
+          return next;
+        });
+        return;
+      }
       const path = `workspaces/${workspace.workspaceId}/medicals/${medicalId}`;
       try {
         await updateDoc(doc(db, 'workspaces', workspace.workspaceId, 'medicals', medicalId), {
@@ -1173,12 +1390,24 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [workspace]
+    [workspace, isLocalOnlyMode, activeCacheUid]
   );
 
   const toggleArchive = useCallback(
     async (medicalId: string, nextVal: boolean) => {
       if (!workspace) return;
+      if (isLocalOnlyMode) {
+        const nowTs = Timestamp.now();
+        setMedicals((prev) => {
+          const next = prev.map((m) =>
+            m.medicalId === medicalId ? { ...m, isArchived: nextVal, updatedAt: nowTs } : m
+          );
+          writeWorkspaceCache(activeCacheUid, { medicals: next });
+          return next;
+        });
+        await writeActivity(nextVal ? 'Archived medical store' : 'Unarchived medical store', medicalId);
+        return;
+      }
       const path = `workspaces/${workspace.workspaceId}/medicals/${medicalId}`;
       try {
         await updateDoc(doc(db, 'workspaces', workspace.workspaceId, 'medicals', medicalId), {
@@ -1190,22 +1419,43 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [workspace, writeActivity]
+    [workspace, isLocalOnlyMode, activeCacheUid, writeActivity]
   );
 
   const softDeleteMedical = useCallback(
     async (medicalId: string) => {
-      if (!firebaseUser || !userProfile || !workspace) return;
+      if (!userProfile || !workspace) return;
       if (!permissions.canDeleteMedical && !isWorkspaceOwner) {
         throw new Error('Permission denied to move medical record to Recycle Bin.');
       }
       const target = medicals.find((m) => m.medicalId === medicalId);
+      if (isLocalOnlyMode) {
+        const nowTs = Timestamp.now();
+        setMedicals((prev) => {
+          const next = prev.map((m) =>
+            m.medicalId === medicalId
+              ? {
+                  ...m,
+                  isDeleted: true,
+                  deletedAt: nowTs,
+                  deletedBy: activeActorUid,
+                  deletedByName: userProfile.displayName,
+                  updatedAt: nowTs,
+                }
+              : m
+          );
+          writeWorkspaceCache(activeCacheUid, { medicals: next });
+          return next;
+        });
+        await writeActivity('Moved medical store to Recycle Bin', target?.name || medicalId);
+        return;
+      }
       const path = `workspaces/${workspace.workspaceId}/medicals/${medicalId}`;
       try {
         await updateDoc(doc(db, 'workspaces', workspace.workspaceId, 'medicals', medicalId), {
           isDeleted: true,
           deletedAt: serverTimestamp(),
-          deletedBy: firebaseUser.uid,
+          deletedBy: activeActorUid,
           deletedByName: userProfile.displayName,
           updatedAt: serverTimestamp(),
         });
@@ -1214,13 +1464,44 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [firebaseUser, userProfile, workspace, permissions.canDeleteMedical, isWorkspaceOwner, medicals, writeActivity]
+    [
+      userProfile,
+      workspace,
+      permissions.canDeleteMedical,
+      isWorkspaceOwner,
+      medicals,
+      isLocalOnlyMode,
+      activeActorUid,
+      activeCacheUid,
+      writeActivity,
+    ]
   );
 
   const restoreMedical = useCallback(
     async (medicalId: string) => {
       if (!workspace || !isWorkspaceOwner) throw new Error('Only Workspace Admin can restore deleted records.');
       const target = medicals.find((m) => m.medicalId === medicalId);
+      if (isLocalOnlyMode) {
+        const nowTs = Timestamp.now();
+        setMedicals((prev) => {
+          const next = prev.map((m) =>
+            m.medicalId === medicalId
+              ? {
+                  ...m,
+                  isDeleted: false,
+                  deletedAt: null,
+                  deletedBy: null,
+                  deletedByName: null,
+                  updatedAt: nowTs,
+                }
+              : m
+          );
+          writeWorkspaceCache(activeCacheUid, { medicals: next });
+          return next;
+        });
+        await writeActivity('Restored medical store from Recycle Bin', target?.name || medicalId);
+        return;
+      }
       const path = `workspaces/${workspace.workspaceId}/medicals/${medicalId}`;
       try {
         await updateDoc(doc(db, 'workspaces', workspace.workspaceId, 'medicals', medicalId), {
@@ -1235,7 +1516,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [workspace, isWorkspaceOwner, medicals, writeActivity]
+    [workspace, isWorkspaceOwner, medicals, isLocalOnlyMode, activeCacheUid, writeActivity]
   );
 
   const permanentlyDeleteMedical = useCallback(
@@ -1245,6 +1526,15 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!target?.isDeleted) {
         throw new Error('Records must be in the Recycle Bin before permanent deletion.');
       }
+      if (isLocalOnlyMode) {
+        setMedicals((prev) => {
+          const next = prev.filter((m) => m.medicalId !== medicalId);
+          writeWorkspaceCache(activeCacheUid, { medicals: next });
+          return next;
+        });
+        await writeActivity('Permanently deleted medical store', target.name);
+        return;
+      }
       const path = `workspaces/${workspace.workspaceId}/medicals/${medicalId}`;
       try {
         await deleteDoc(doc(db, 'workspaces', workspace.workspaceId, 'medicals', medicalId));
@@ -1253,12 +1543,12 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         handleFirestoreError(err, OperationType.DELETE, path);
       }
     },
-    [workspace, isWorkspaceOwner, medicals, writeActivity]
+    [workspace, isWorkspaceOwner, medicals, isLocalOnlyMode, activeCacheUid, writeActivity]
   );
 
   const logVisit: AuthWorkspaceContextValue['logVisit'] = useCallback(
     async (input) => {
-      if (!firebaseUser || !userProfile || !workspace) throw new Error('Not authenticated.');
+      if (!userProfile || !workspace) throw new Error('Workspace session is not ready.');
       if (!permissions.canLogVisits) throw new Error('Permission denied to log visits.');
       const targetMed = medicals.find((m) => m.medicalId === input.medicalId);
       if (!targetMed) {
@@ -1269,21 +1559,46 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const safeMedName = (input.medicalName.trim() || targetMed.name || 'Medical Store').slice(0, 180);
       const safeStaffName = (userProfile.displayName || 'Staff').trim().slice(0, 120) || 'Staff';
       const safeNotes = input.notes.trim().slice(0, 2000);
+      const nowTs = Timestamp.now();
 
       const visitDoc: VisitLog = {
         visitId,
         workspaceId: workspace.workspaceId,
         medicalId: input.medicalId,
         medicalName: safeMedName,
-        staffUid: firebaseUser.uid,
+        staffUid: activeActorUid,
         staffName: safeStaffName,
         visitAt: Timestamp.fromDate(input.visitAt),
         notes: safeNotes,
         nextFollowUpAt: input.nextFollowUpAt ? Timestamp.fromDate(input.nextFollowUpAt) : null,
         followUpStatus: input.nextFollowUpAt ? 'PENDING' : 'NONE',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        createdAt: isLocalOnlyMode ? nowTs : serverTimestamp(),
+        updatedAt: isLocalOnlyMode ? nowTs : serverTimestamp(),
       };
+
+      if (isLocalOnlyMode) {
+        setVisits((prev) => {
+          const next = [visitDoc, ...prev];
+          writeWorkspaceCache(activeCacheUid, { visits: next });
+          return next;
+        });
+        setMedicals((prev) => {
+          const next = prev.map((m) =>
+            m.medicalId === input.medicalId
+              ? {
+                  ...m,
+                  lastVisitAt: Timestamp.fromDate(input.visitAt),
+                  visitCount: nextCount,
+                  updatedAt: nowTs,
+                }
+              : m
+          );
+          writeWorkspaceCache(activeCacheUid, { medicals: next });
+          return next;
+        });
+        await writeActivity('Logged store visit', safeMedName);
+        return;
+      }
 
       const batch = writeBatch(db);
       batch.set(doc(db, 'workspaces', workspace.workspaceId, 'visits', visitId), visitDoc);
@@ -1299,12 +1614,39 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         handleFirestoreError(err, OperationType.WRITE, `workspaces/${workspace.workspaceId}/visits/${visitId}`);
       }
     },
-    [firebaseUser, userProfile, workspace, permissions.canLogVisits, medicals, writeActivity]
+    [
+      userProfile,
+      workspace,
+      permissions.canLogVisits,
+      medicals,
+      isLocalOnlyMode,
+      activeActorUid,
+      activeCacheUid,
+      writeActivity,
+    ]
   );
 
   const updateVisitFollowUp = useCallback(
     async (visitId: string, status: 'NONE' | 'PENDING' | 'COMPLETED', notes?: string) => {
       if (!workspace) return;
+      if (isLocalOnlyMode) {
+        const nowTs = Timestamp.now();
+        setVisits((prev) => {
+          const next = prev.map((v) =>
+            v.visitId === visitId
+              ? {
+                  ...v,
+                  followUpStatus: status,
+                  ...(notes !== undefined ? { notes: notes.trim().slice(0, 2000) } : {}),
+                  updatedAt: nowTs,
+                }
+              : v
+          );
+          writeWorkspaceCache(activeCacheUid, { visits: next });
+          return next;
+        });
+        return;
+      }
       const path = `workspaces/${workspace.workspaceId}/visits/${visitId}`;
       try {
         await updateDoc(doc(db, 'workspaces', workspace.workspaceId, 'visits', visitId), {
@@ -1316,13 +1658,13 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [workspace]
+    [workspace, isLocalOnlyMode, activeCacheUid]
   );
 
   const createStaffAccount: AuthWorkspaceContextValue['createStaffAccount'] = useCallback(
     async (input) => {
-      if (!firebaseUser || !workspace || !isWorkspaceOwner) {
-        throw new Error('Only the Workspace Admin can add staff accounts.');
+      if (!firebaseUser || isLocalOnlyMode || !workspace || !isWorkspaceOwner) {
+        throw new Error('Sign in with Cloud Sync (in the menu) to manage team staff accounts.');
       }
       const emailLower = input.email.trim().toLowerCase().slice(0, 200);
       const safeName = (input.name.trim() || 'Staff Member').slice(0, 120);
@@ -1445,7 +1787,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const restoreFromBackup = useCallback(
     async (backup: WorkspaceBackup) => {
-      if (!firebaseUser || !userProfile || !workspace || !isWorkspaceOwner) {
+      if (!userProfile || !workspace || !isWorkspaceOwner) {
         throw new Error('Only Workspace Admin can restore a backup.');
       }
       if (!backup.payload) {
@@ -1476,6 +1818,127 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         src === 'MANUAL' || src === 'MAPS_LINK' || src === 'NEARBY_SEARCH' || src === 'IMPORT'
           ? src
           : 'IMPORT';
+
+      const safeOwnerActor = (userProfile.displayName || 'Owner').trim().slice(0, 120) || 'Owner';
+      const nowTs = Timestamp.now();
+
+      if (isLocalOnlyMode) {
+        const restoredMedIds = new Set(restoredMedicals.map((m: any) => m.medicalId));
+        const nextMedicalsList: MedicalStore[] = [];
+
+        for (const existingMed of medicals) {
+          if (!restoredMedIds.has(existingMed.medicalId) && !existingMed.isDeleted) {
+            nextMedicalsList.push({
+              ...existingMed,
+              isDeleted: true,
+              deletedAt: nowTs,
+              deletedBy: activeActorUid,
+              deletedByName: safeOwnerActor,
+              updatedAt: nowTs,
+            });
+          }
+        }
+
+        for (const m of restoredMedicals) {
+          const medId = m.medicalId && /^[a-zA-Z0-9_-]{1,128}$/.test(String(m.medicalId))
+            ? String(m.medicalId)
+            : makeId('med');
+          const existingDoc = medicals.find((ex) => ex.medicalId === medId);
+          const cleanState = (matchIndianStateName(String(m.state || '').trim()) || String(m.state || 'India').trim() || 'India').slice(0, 80);
+          const cleanDistrict = (normalizeIndianDistrictName(String(m.district || '').trim(), cleanState) || String(m.district || 'District').trim() || 'District').slice(0, 80);
+          const cleanLat = Number.isFinite(Number(m.lat)) ? Math.max(-90, Math.min(90, Number(m.lat))) : 22.5937;
+          const cleanLng = Number.isFinite(Number(m.lng)) ? Math.max(-180, Math.min(180, Number(m.lng))) : 78.9629;
+
+          nextMedicalsList.push({
+            medicalId: medId,
+            workspaceId: workspace.workspaceId,
+            ownerUid: workspace.ownerUid,
+            name: (String(m.name || 'Medical Store').trim() || 'Medical Store').slice(0, 180),
+            ownerName: String(m.ownerName || '').trim().slice(0, 120),
+            phone: (String(m.phone || 'Not listed').trim() || 'Not listed').slice(0, 30),
+            whatsapp: String(m.whatsapp || m.phone || '').trim().slice(0, 30),
+            address: (String(m.address || 'Address available on Google Maps').trim() || 'Address available on Google Maps').slice(0, 400),
+            state: cleanState,
+            district: cleanDistrict,
+            taluka: String(m.taluka || '').trim().slice(0, 100),
+            village: String(m.village || '').trim().slice(0, 120),
+            city: (String(m.city || cleanDistrict).trim() || cleanDistrict).slice(0, 80),
+            pincode: String(m.pincode || '').trim().slice(0, 10),
+            mapsLink: String(m.mapsLink || '').trim().slice(0, 600),
+            placeId: String(m.placeId || '').trim().slice(0, 200),
+            lat: cleanLat,
+            lng: cleanLng,
+            notes: String(m.notes || '').trim().slice(0, 2000),
+            isFavorite: Boolean(m.isFavorite),
+            isArchived: Boolean(m.isArchived),
+            isDeleted: Boolean(m.isDeleted),
+            deletedAt: safeTs(m.deletedAt),
+            deletedBy: m.deletedBy ? String(m.deletedBy).slice(0, 128) : null,
+            deletedByName: m.deletedByName ? String(m.deletedByName).slice(0, 120) : null,
+            addedBy: existingDoc?.addedBy || activeActorUid,
+            addedByName: (String(m.addedByName || safeOwnerActor).trim() || safeOwnerActor).slice(0, 120),
+            lastVisitAt: safeTs(m.lastVisitAt),
+            visitCount: Math.max(0, Number(m.visitCount) || 0),
+            source: validSource(m.source),
+            businessCategory: validCategory(m.businessCategory),
+            createdAt: existingDoc?.createdAt || nowTs,
+            updatedAt: nowTs,
+          });
+        }
+
+        const restoredVisitIds = new Set(restoredVisits.map((v: any) => v.visitId));
+        const nextVisitsList: VisitLog[] = visits.filter((v) => !restoredVisitIds.has(v.visitId));
+        for (const v of restoredVisits) {
+          const visitId = v.visitId && /^[a-zA-Z0-9_-]{1,128}$/.test(String(v.visitId))
+            ? String(v.visitId)
+            : makeId('vis');
+          const medId = String(v.medicalId || '');
+          if (!medId || !/^[a-zA-Z0-9_-]{1,128}$/.test(medId)) continue;
+          const existingVisit = visits.find((ex) => ex.visitId === visitId);
+          const followStatus =
+            v.followUpStatus === 'PENDING' || v.followUpStatus === 'COMPLETED' ? v.followUpStatus : 'NONE';
+          nextVisitsList.push({
+            visitId,
+            workspaceId: workspace.workspaceId,
+            medicalId: medId,
+            medicalName: (String(v.medicalName || 'Medical Store').trim() || 'Medical Store').slice(0, 180),
+            staffUid: existingVisit?.staffUid || activeActorUid,
+            staffName: (String(v.staffName || safeOwnerActor).trim() || safeOwnerActor).slice(0, 120),
+            visitAt: safeTs(v.visitAt) || nowTs,
+            notes: String(v.notes || '').trim().slice(0, 2000),
+            nextFollowUpAt: safeTs(v.nextFollowUpAt),
+            followUpStatus: followStatus,
+            createdAt: existingVisit?.createdAt || nowTs,
+            updatedAt: nowTs,
+          });
+        }
+
+        const recoveryEntry: RecoveryHistory = {
+          recoveryId: makeId('rec'),
+          workspaceId: workspace.workspaceId,
+          sourceBackupId: backup.backupId,
+          safetyBackupId: safetyBackup.backupId,
+          restoredBy: activeActorUid,
+          restoredByName: safeOwnerActor,
+          restoredMedicalsCount: restoredMedicals.length,
+          restoredVisitsCount: restoredVisits.length,
+          restoredAt: nowTs,
+        };
+
+        setMedicals(nextMedicalsList);
+        setVisits(nextVisitsList);
+        setRecoveryHistory((prev) => {
+          const nextRec = [recoveryEntry, ...prev].slice(0, 15);
+          writeWorkspaceCache(activeCacheUid, {
+            medicals: nextMedicalsList,
+            visits: nextVisitsList,
+            recoveryHistory: nextRec,
+          });
+          return nextRec;
+        });
+        await writeActivity('Restored workspace from device backup', backup.backupId);
+        return;
+      }
 
       try {
         const batchList: ReturnType<typeof writeBatch>[] = [];
@@ -1509,14 +1972,12 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             enqueueUpdate(doc(db, 'workspaces', workspace.workspaceId, 'medicals', existingMed.medicalId), {
               isDeleted: true,
               deletedAt: serverTimestamp(),
-              deletedBy: firebaseUser.uid,
+              deletedBy: firebaseUser!.uid,
               deletedByName: (userProfile.displayName || 'Owner').slice(0, 120),
               updatedAt: serverTimestamp(),
             });
           }
         }
-
-        const safeOwnerActor = (userProfile.displayName || 'Owner').trim().slice(0, 120) || 'Owner';
 
         for (const m of restoredMedicals) {
           const medId = m.medicalId && /^[a-zA-Z0-9_-]{1,128}$/.test(String(m.medicalId))
@@ -1554,7 +2015,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             deletedAt: safeTs(m.deletedAt),
             deletedBy: m.deletedBy ? String(m.deletedBy).slice(0, 128) : null,
             deletedByName: m.deletedByName ? String(m.deletedByName).slice(0, 120) : null,
-            addedBy: existingDoc?.addedBy || (m.addedBy && /^[a-zA-Z0-9_-]{1,128}$/.test(String(m.addedBy)) ? String(m.addedBy) : firebaseUser.uid),
+            addedBy: existingDoc?.addedBy || (m.addedBy && /^[a-zA-Z0-9_-]{1,128}$/.test(String(m.addedBy)) ? String(m.addedBy) : firebaseUser!.uid),
             addedByName: (String(m.addedByName || safeOwnerActor).trim() || safeOwnerActor).slice(0, 120),
             lastVisitAt: safeTs(m.lastVisitAt),
             visitCount: Math.max(0, Number(m.visitCount) || 0),
@@ -1581,7 +2042,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             workspaceId: workspace.workspaceId,
             medicalId: medId,
             medicalName: (String(v.medicalName || 'Medical Store').trim() || 'Medical Store').slice(0, 180),
-            staffUid: existingVisit?.staffUid || (v.staffUid && /^[a-zA-Z0-9_-]{1,128}$/.test(String(v.staffUid)) ? String(v.staffUid) : firebaseUser.uid),
+            staffUid: existingVisit?.staffUid || (v.staffUid && /^[a-zA-Z0-9_-]{1,128}$/.test(String(v.staffUid)) ? String(v.staffUid) : firebaseUser!.uid),
             staffName: (String(v.staffName || safeOwnerActor).trim() || safeOwnerActor).slice(0, 120),
             visitAt: safeTs(v.visitAt) || Timestamp.now(),
             notes: String(v.notes || '').trim().slice(0, 2000),
@@ -1599,7 +2060,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           workspaceId: workspace.workspaceId,
           sourceBackupId: backup.backupId,
           safetyBackupId: safetyBackup.backupId,
-          restoredBy: firebaseUser.uid,
+          restoredBy: firebaseUser!.uid,
           restoredByName: safeOwnerActor,
           restoredMedicalsCount: restoredMedicals.length,
           restoredVisitsCount: restoredVisits.length,
@@ -1640,23 +2101,37 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         handleFirestoreError(err, OperationType.WRITE, `workspaces/${workspace.workspaceId}/recovery_history`);
       }
     },
-    [firebaseUser, userProfile, workspace, isWorkspaceOwner, createBackup, medicals, visits, writeActivity]
+    [
+      firebaseUser,
+      userProfile,
+      workspace,
+      isWorkspaceOwner,
+      createBackup,
+      medicals,
+      visits,
+      isLocalOnlyMode,
+      activeActorUid,
+      activeCacheUid,
+      writeActivity,
+    ]
   );
 
   const importMedicalsBatch: AuthWorkspaceContextValue['importMedicalsBatch'] = useCallback(
     async (rows, format) => {
-      if (!firebaseUser || !userProfile || !workspace) throw new Error('Not authenticated.');
+      if (!userProfile || !workspace) throw new Error('Workspace session is not ready.');
       if (!permissions.canAddMedical) throw new Error('Permission denied to import records.');
 
       let imported = 0;
       let skippedDuplicates = 0;
       const workingList = [...medicals];
+      const newlyAddedRecords: MedicalStore[] = [];
       const batches: ReturnType<typeof writeBatch>[] = [];
       let currentBatch = writeBatch(db);
       let opCount = 0;
+      const nowTs = Timestamp.now();
 
       const commitChunkIfFull = () => {
-        if (opCount >= 120) {
+        if (!isLocalOnlyMode && opCount >= 120) {
           batches.push(currentBatch);
           currentBatch = writeBatch(db);
           opCount = 0;
@@ -1716,33 +2191,53 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           deletedAt: null,
           deletedBy: null,
           deletedByName: null,
-          addedBy: firebaseUser.uid,
+          addedBy: activeActorUid,
           addedByName: (userProfile.displayName || 'User').slice(0, 120),
           lastVisitAt: null,
           visitCount: 0,
           source: row.source || 'IMPORT',
           businessCategory: row.businessCategory || 'RETAIL_MEDICAL',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+          createdAt: isLocalOnlyMode ? nowTs : serverTimestamp(),
+          updatedAt: isLocalOnlyMode ? nowTs : serverTimestamp(),
         };
-        currentBatch.set(doc(db, 'workspaces', workspace.workspaceId, 'medicals', medicalId), record);
-        opCount++;
-        commitChunkIfFull();
+        if (!isLocalOnlyMode) {
+          currentBatch.set(doc(db, 'workspaces', workspace.workspaceId, 'medicals', medicalId), record);
+          opCount++;
+          commitChunkIfFull();
+        }
         workingList.push(record);
+        newlyAddedRecords.push(record);
         imported++;
       }
 
       const logId = makeId('trf');
-      currentBatch.set(doc(db, 'workspaces', workspace.workspaceId, 'transfer_logs', logId), {
+      const importLog: TransferLog = {
         logId,
         workspaceId: workspace.workspaceId,
         type: 'IMPORT',
         format,
         recordCount: imported,
-        performedBy: firebaseUser.uid,
+        performedBy: activeActorUid,
         performedByName: (userProfile.displayName || 'User').slice(0, 120),
-        createdAt: serverTimestamp(),
-      });
+        createdAt: isLocalOnlyMode ? nowTs : serverTimestamp(),
+      };
+
+      if (isLocalOnlyMode) {
+        setMedicals((prev) => {
+          const next = [...newlyAddedRecords, ...prev];
+          writeWorkspaceCache(activeCacheUid, { medicals: next });
+          return next;
+        });
+        setTransferLogs((prev) => {
+          const next = [importLog, ...prev].slice(0, 20);
+          writeWorkspaceCache(activeCacheUid, { transferLogs: next });
+          return next;
+        });
+        await writeActivity(`Imported ${imported} medical records (${format})`, `${skippedDuplicates} skipped`);
+        return { imported, skippedDuplicates };
+      }
+
+      currentBatch.set(doc(db, 'workspaces', workspace.workspaceId, 'transfer_logs', logId), importLog);
       opCount++;
       batches.push(currentBatch);
 
@@ -1779,24 +2274,43 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         handleFirestoreError(err, OperationType.WRITE, `workspaces/${workspace.workspaceId}/medicals`);
       }
     },
-    [firebaseUser, userProfile, workspace, permissions.canAddMedical, medicals, writeActivity]
+    [
+      userProfile,
+      workspace,
+      permissions.canAddMedical,
+      medicals,
+      isLocalOnlyMode,
+      activeActorUid,
+      activeCacheUid,
+      writeActivity,
+    ]
   );
 
   const recordExportLog = useCallback(
     async (format: 'JSON' | 'CSV', recordCount: number) => {
-      if (!firebaseUser || !userProfile || !workspace || quotaFallbackMode) return;
+      if (!userProfile || !workspace) return;
       const logId = makeId('trf');
-      try {
-        await setDoc(doc(db, 'workspaces', workspace.workspaceId, 'transfer_logs', logId), {
-          logId,
-          workspaceId: workspace.workspaceId,
-          type: 'EXPORT',
-          format,
-          recordCount,
-          performedBy: firebaseUser.uid,
-          performedByName: userProfile.displayName,
-          createdAt: serverTimestamp(),
+      const exportLog: TransferLog = {
+        logId,
+        workspaceId: workspace.workspaceId,
+        type: 'EXPORT',
+        format,
+        recordCount,
+        performedBy: activeActorUid,
+        performedByName: userProfile.displayName,
+        createdAt: isLocalOnlyMode ? Timestamp.now() : serverTimestamp(),
+      };
+      if (isLocalOnlyMode) {
+        setTransferLogs((prev) => {
+          const next = [exportLog, ...prev].slice(0, 20);
+          writeWorkspaceCache(activeCacheUid, { transferLogs: next });
+          return next;
         });
+        await writeActivity(`Exported ${recordCount} medical records (${format})`);
+        return;
+      }
+      try {
+        await setDoc(doc(db, 'workspaces', workspace.workspaceId, 'transfer_logs', logId), exportLog);
         await writeActivity(`Exported ${recordCount} medical records (${format})`);
       } catch (err) {
         if (isFirestoreQuotaError(err)) {
@@ -1806,7 +2320,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         console.warn('Export audit log skipped:', err);
       }
     },
-    [firebaseUser, userProfile, workspace, quotaFallbackMode, writeActivity]
+    [userProfile, workspace, isLocalOnlyMode, activeActorUid, activeCacheUid, writeActivity]
   );
 
   const updateWorkspaceSettings: AuthWorkspaceContextValue['updateWorkspaceSettings'] = useCallback(
@@ -1831,6 +2345,27 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         }
         cleanPatch.settings = cleanSettings;
       }
+
+      if (isLocalOnlyMode) {
+        const nowTs = Timestamp.now();
+        setWorkspace((prev) => {
+          if (!prev) return prev;
+          const nextWs: Workspace = { ...prev, ...cleanPatch, updatedAt: nowTs };
+          writeWorkspaceCache(activeCacheUid, { workspace: nextWs });
+          return nextWs;
+        });
+        if (cleanPatch.ownerName) {
+          setUserProfile((prev) => {
+            if (!prev) return prev;
+            const nextProfile: UserProfile = { ...prev, displayName: cleanPatch.ownerName, updatedAt: nowTs };
+            writeWorkspaceCache(activeCacheUid, { userProfile: nextProfile });
+            return nextProfile;
+          });
+        }
+        await writeActivity('Updated workspace settings');
+        return;
+      }
+
       try {
         await updateDoc(doc(db, 'workspaces', workspace.workspaceId), {
           ...cleanPatch,
@@ -1841,13 +2376,13 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         handleFirestoreError(err, OperationType.UPDATE, `workspaces/${workspace.workspaceId}`);
       }
     },
-    [workspace, isWorkspaceOwner, writeActivity]
+    [workspace, isWorkspaceOwner, isLocalOnlyMode, activeCacheUid, writeActivity]
   );
 
   const submitDataSharingRequest = useCallback(
     async (toOwnerEmail: string, notes: string) => {
-      if (!firebaseUser || !workspace || !isWorkspaceOwner) {
-        throw new Error('Only Workspace Admin can submit data sharing requests.');
+      if (!firebaseUser || isLocalOnlyMode || !workspace || !isWorkspaceOwner) {
+        throw new Error('Sign in with Cloud Sync (in the menu) to request cross-account data sharing.');
       }
       const cleanRecipient = toOwnerEmail.trim().toLowerCase().slice(0, 200);
       if (!cleanRecipient || !cleanRecipient.includes('@')) {
@@ -1887,7 +2422,7 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         handleFirestoreError(err, OperationType.WRITE, `data_sharing_requests/${requestId}`);
       }
     },
-    [firebaseUser, workspace, isWorkspaceOwner, activeMedicals.length, writeActivity]
+    [firebaseUser, isLocalOnlyMode, workspace, isWorkspaceOwner, activeMedicals.length, writeActivity]
   );
 
   const resendVerification = useCallback(async () => {
@@ -1910,12 +2445,18 @@ export const AuthWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const logout = useCallback(async () => {
     setSuperAdminSessionToken(null);
-    await signOut(auth);
+    if (auth.currentUser) {
+      await signOut(auth);
+    }
   }, []);
 
   const value: AuthWorkspaceContextValue = {
     firebaseUser,
     authReady,
+    isLocalGuestMode,
+    authModalOpen,
+    openAuthModal,
+    closeAuthModal,
     needsEmailVerification,
     userProfile,
     workspace,
