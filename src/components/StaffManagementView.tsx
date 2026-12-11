@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Shield, Trash2, UserCheck, UserPlus, UserX } from 'lucide-react';
+import { Eye, EyeOff, Shield, Trash2, UserCheck, UserPlus, UserX } from 'lucide-react';
 import { StaffPermissions } from '../types';
 import { useAuthWorkspace } from '../contexts/AuthWorkspaceContext';
 import { formatDateTime } from '../lib/geo';
@@ -30,6 +30,7 @@ export const StaffManagementView: React.FC = () => {
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [tempPassword, setTempPassword] = useState('');
+  const [showTempPassword, setShowTempPassword] = useState(false);
   const [perms, setPerms] = useState<StaffPermissions>({
     canAddMedical: true,
     canEditMedical: true,
@@ -154,14 +155,24 @@ export const StaffManagementView: React.FC = () => {
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Temp Password (Optional)</label>
-            <input
-              type="password"
-              minLength={6}
-              value={tempPassword}
-              onChange={(e) => setTempPassword(e.target.value)}
-              placeholder="Min 6 chars or leave blank for Google invite"
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs"
-            />
+            <div className="relative">
+              <input
+                type={showTempPassword ? 'text' : 'password'}
+                minLength={6}
+                value={tempPassword}
+                onChange={(e) => setTempPassword(e.target.value)}
+                placeholder="Min 6 chars or leave blank for Google invite"
+                className="w-full rounded-lg border border-slate-200 pl-3 pr-9 py-2 text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => setShowTempPassword((prev) => !prev)}
+                aria-label={showTempPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                {showTempPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
           </div>
         </div>
 

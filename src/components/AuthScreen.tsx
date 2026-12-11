@@ -22,7 +22,10 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   Globe2,
+  KeyRound,
   Lock,
   Mail,
   MapPin,
@@ -55,10 +58,16 @@ export const AuthScreen: React.FC = () => {
   } = useAuthWorkspace();
   const { lang, setLang, t } = useLanguage();
 
+  const isAndroidWebView =
+    typeof navigator !== 'undefined' && /\bwv\b|; wv\)/i.test(navigator.userAgent);
+
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [showEmailForm, setShowEmailForm] = useState(false);
+  const [showEmailForm, setShowEmailForm] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showForgotBox, setShowForgotBox] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [phone, setPhone] = useState('');
@@ -79,9 +88,6 @@ export const AuthScreen: React.FC = () => {
   const totalDistricts = INDIA_STATES_AND_DISTRICTS.reduce((sum, s) => sum + s.districts.length, 0);
   const gujaratDistricts = GUJARAT_DISTRICTS_HIERARCHY.length;
   const gujaratTalukas = GUJARAT_DISTRICTS_HIERARCHY.reduce((sum, d) => sum + d.talukas.length, 0);
-
-  const isAndroidWebView =
-    typeof navigator !== 'undefined' && /\bwv\b|; wv\)/i.test(navigator.userAgent);
 
   const chromeIntentUrl =
     typeof window !== 'undefined'
@@ -148,11 +154,26 @@ export const AuthScreen: React.FC = () => {
         'Email/Password or Email Link sign-in is disabled in Firebase Console. Enable it under Authentication -> Sign-in method -> Email/Password, or use Continue with Google.'
       );
     }
+    if (code === 'auth/invalid-email' || code === 'auth/missing-email') {
+      return withCode(
+        lang === 'gu'
+          ? 'માન્ય Gmail / ઈમેઈલ એડ્રેસ નાખો (જેમ કે avmstore4848@gmail.com).'
+          : lang === 'hi'
+            ? 'कृपया सही Gmail / ईमेल पता दर्ज करें।'
+            : 'Please enter a valid Gmail / email address.'
+      );
+    }
     if (code === 'auth/internal-error') {
       return withCode('Sign-in window could not complete in this container. Open in Chrome or use Passwordless Email Link.');
     }
     return withCode(rawMsg || 'Sign-in could not be completed. Please try again.');
   };
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -282,10 +303,17 @@ export const AuthScreen: React.FC = () => {
     }
   };
 
-  const handleSendPasswordReset = async () => {
-    const targetEmail = (email || emailLinkEmail).trim();
+  const handleSendPasswordReset = async (explicitEmail?: string) => {
+    const targetEmail = (explicitEmail ?? forgotEmail ?? email ?? emailLinkEmail).trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
-      setError('Enter your email address in the Email box first, then tap Set / Reset Password.');
+      setShowEmailForm(true);
+      setMode('login');
+      setShowForgotBox(true);
+      setError(
+        lang === 'gu'
+          ? 'પાસવર્ડ રીસેટ કરવા માટે નીચે તમારો Gmail / ઈમેઈલ એડ્રેસ નાખો.'
+          : 'Enter your Gmail / email address below to receive your password reset link.'
+      );
       return;
     }
     setBusy(true);
@@ -293,8 +321,12 @@ export const AuthScreen: React.FC = () => {
     setInfo(null);
     try {
       await sendPasswordResetEmail(auth, targetEmail);
+      setEmail(targetEmail);
+      setShowForgotBox(false);
       setInfo(
-        `Password setup/reset email sent to ${targetEmail}. After setting your password once from Gmail, you can sign in directly inside any Android APK.`
+        lang === 'gu'
+          ? `${targetEmail} પર પાસવર્ડ સેટ / રીસેટ લિંક મોકલી છે (Gmail માં Inbox અને Spam ફોલ્ડર ચેક કરો). લિંક ખોલીને નવો પાસવર્ડ બનાવો, પછી APK માં સીધું લોગિન થઈ જશે.`
+          : `Password setup/reset email sent to ${targetEmail} (check Gmail Inbox and Spam). Open the link to create a new password, then sign in directly inside any Android APK.`
       );
     } catch (err: any) {
       const msg = formatFriendlyAuthError(err);
@@ -491,7 +523,7 @@ export const AuthScreen: React.FC = () => {
       <main className="flex-1 flex items-center justify-center p-4 md:p-8">
         <div className="w-full max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           {/* Left Executive Overview + APK Download + Territory Metrics */}
-          <div className="lg:col-span-7 flex flex-col justify-between gap-5 rounded-2xl border border-slate-200 bg-white p-6 md:p-8 shadow-xs">
+          <div className="order-last lg:order-first lg:col-span-7 flex flex-col justify-between gap-5 rounded-2xl border border-slate-200 bg-white p-6 md:p-8 shadow-xs">
             <div className="space-y-5">
               <div>
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-teal-700 uppercase">
@@ -609,7 +641,7 @@ export const AuthScreen: React.FC = () => {
           </div>
 
           {/* Right Sign-In Card — Primary 1-Tap Gmail Login */}
-          <div className="lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-6 md:p-8 flex flex-col justify-center shadow-xs">
+          <div className="order-first lg:order-last lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-6 md:p-8 flex flex-col justify-center shadow-xs">
             <div className="space-y-1.5">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-teal-700">
                 <ShieldCheck className="w-3.5 h-3.5" />
@@ -782,21 +814,43 @@ export const AuthScreen: React.FC = () => {
               </div>
             </form>
 
-            {/* Optional Staff / Email-Password Section */}
+            {/* Staff / Master Email-Password Section */}
             <div className="mt-4 pt-4 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowEmailForm((prev) => !prev);
-                  setError(null);
-                  setInfo(null);
-                }}
-                className="w-full text-center text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
-              >
-                {showEmailForm
-                  ? 'Hide Email & Password Sign-In ▲'
-                  : 'Staff or Email / Password Sign-In (APK Direct) ▼'}
-              </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowEmailForm((prev) => !prev);
+                    setError(null);
+                    setInfo(null);
+                  }}
+                  className="text-xs font-semibold text-slate-700 hover:text-slate-900 cursor-pointer"
+                >
+                  {showEmailForm
+                    ? 'Master / Staff Email & Password Sign-In (APK Direct) ▲'
+                    : 'Master / Staff Email & Password Sign-In (APK Direct) ▼'}
+                </button>
+                {!showEmailForm && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowEmailForm(true);
+                      setMode('login');
+                      setShowForgotBox(true);
+                      setForgotEmail((prev) => prev || email || emailLinkEmail);
+                      setError(null);
+                      setInfo(null);
+                    }}
+                    className="text-xs font-semibold text-teal-700 hover:text-teal-800 hover:underline cursor-pointer"
+                  >
+                    {lang === 'gu'
+                      ? 'પાસવર્ડ ભૂલી ગયા? રીસેટ કરો'
+                      : lang === 'hi'
+                        ? 'पासवर्ड भूल गए? रीसेट करें'
+                        : 'Forgot / Reset Password?'}
+                  </button>
+                )}
+              </div>
 
               {showEmailForm && (
                 <div className="mt-4">
@@ -886,23 +940,53 @@ export const AuthScreen: React.FC = () => {
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">{t('password')}</label>
-                      <input
-                        type="password"
-                        required
-                        autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Minimum 6 characters"
-                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
-                      />
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="block text-xs font-medium text-slate-700">{t('password')}</label>
+                        {mode === 'login' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowForgotBox((prev) => !prev);
+                              setForgotEmail((prev) => prev || email || emailLinkEmail);
+                              setError(null);
+                            }}
+                            className="text-[11px] font-semibold text-teal-700 hover:text-teal-800 hover:underline cursor-pointer"
+                          >
+                            {lang === 'gu'
+                              ? 'પાસવર્ડ ભૂલી ગયા? રીસેટ કરો'
+                              : lang === 'hi'
+                                ? 'पासवर्ड भूल गए? रीसेट करें'
+                                : 'Forgot / Reset Password?'}
+                          </button>
+                        )}
+                      </div>
+                      <div className="relative">
+                        <input
+                          type={showPassword ? 'text' : 'password'}
+                          required
+                          autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Minimum 6 characters"
+                          className="w-full rounded-lg border border-slate-200 bg-white pl-3 pr-16 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                        >
+                          {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          <span>{showPassword ? 'Hide' : 'Show'}</span>
+                        </button>
+                      </div>
                     </div>
 
                     {showEmailProviderGuide && (
                       <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
                         <p className="font-semibold">Firebase Console Setup Note:</p>
                         <p>
-                          Email/Password requires enabling the Email/Password provider in Firebase Console → Authentication → Sign-in method. Otherwise simply tap <strong>Continue with Google</strong> above.
+                          Email/Password requires enabling the Email/Password provider in Firebase Console → Authentication → Sign-in method. Otherwise simply tap <strong>Continue with Google</strong> or use <strong>Passwordless Gmail Login Link</strong> above.
                         </p>
                       </div>
                     )}
@@ -917,14 +1001,57 @@ export const AuthScreen: React.FC = () => {
                     </button>
 
                     {mode === 'login' && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleSendPasswordReset()}
-                        className="w-full text-center text-[11px] font-semibold text-teal-700 hover:text-teal-800 cursor-pointer py-1"
-                      >
-                        Set or Reset Password via Gmail (Recommended for WebView APK)
-                      </button>
+                      <div className="space-y-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            if (email.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+                              void handleSendPasswordReset(email.trim());
+                            } else {
+                              setShowForgotBox(true);
+                              setForgotEmail((prev) => prev || email || emailLinkEmail);
+                            }
+                          }}
+                          className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100 cursor-pointer"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          {lang === 'gu'
+                            ? 'પાસવર્ડ ભૂલી ગયા? Gmail થી નવો પાસવર્ડ બનાવો / રીસેટ કરો'
+                            : lang === 'hi'
+                              ? 'पासवर्ड भूल गए? Gmail से नया पासवर्ड बनाएं / रीसेट करें'
+                              : 'Forgot Password? Send Reset / Setup Link via Gmail'}
+                        </button>
+
+                        {showForgotBox && (
+                          <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-3 space-y-2">
+                            <div className="text-[11px] font-semibold text-slate-800">
+                              {lang === 'gu'
+                                ? 'તમારો Gmail / ઈમેઈલ નાખો — પાસવર્ડ રીસેટ લિંક આવશે:'
+                                : lang === 'hi'
+                                  ? 'अपना Gmail / ईमेल डालें — पासवर्ड रीसेट लिंक आएगा:'
+                                  : 'Enter your Gmail / Email to send a password reset or setup link:'}
+                            </div>
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <input
+                                type="email"
+                                value={forgotEmail}
+                                onChange={(e) => setForgotEmail(e.target.value)}
+                                placeholder="e.g. avmstore4848@gmail.com"
+                                className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleSendPasswordReset(forgotEmail)}
+                                className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                              >
+                                {busy ? 'Sending…' : 'Send Reset Link'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     )}
                   </form>
                 </div>

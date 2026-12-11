@@ -15,7 +15,7 @@ import {
   fetchDistrictBoundaryGeoJson,
   resolvePincodeBatchCoords,
 } from './serverDistrictAtlas.ts';
-import { scanOpenStreetMapStores, ScanCategory } from './serverOsmScanner.ts';
+import { scanOpenStreetMapStores, type ScanCategory } from './serverOsmScanner.ts';
 
 dotenv.config();
 
@@ -671,6 +671,37 @@ export function createApiApp(): express.Express {
       res.status(403).json({ error: 'Invalid Super Admin passcode' });
       return;
     }
+    const sessionToken = signSuperAdminSession(req.user!.uid, email);
+    res.json({ ok: true, sessionToken });
+  });
+
+  app.post('/api/super-admin/reset-passcode', requireAuth, (req: AuthenticatedRequest, res) => {
+    const email = (req.user?.email || '').toLowerCase();
+    if (email !== 'avmstore4848@gmail.com') {
+      res.status(403).json({ error: 'Only the designated Platform Owner account can reset the Master Passcode' });
+      return;
+    }
+    if (!req.user?.email_verified) {
+      res.status(403).json({ error: 'Verify your Gmail address before resetting the Master Passcode' });
+      return;
+    }
+    if (process.env.SUPER_ADMIN_PASSCODE && process.env.SUPER_ADMIN_PASSCODE.trim().length > 0) {
+      res.status(409).json({
+        error: 'Super Admin passcode is locked by the server SUPER_ADMIN_PASSCODE environment variable. Update it in Cloud Run / Vercel Environment Settings.',
+      });
+      return;
+    }
+    const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
+    if (passcode.length < 8 || passcode.length > 128) {
+      res.status(400).json({ error: 'New Master Passcode must be between 8 and 128 characters' });
+      return;
+    }
+    const { salt, hash } = hashPasscode(passcode);
+    fs.writeFileSync(
+      SUPER_ADMIN_CLAIM_FILE,
+      JSON.stringify({ salt, hash, claimedBy: email, resetAt: new Date().toISOString() }),
+      { mode: 0o600 }
+    );
     const sessionToken = signSuperAdminSession(req.user!.uid, email);
     res.json({ ok: true, sessionToken });
   });

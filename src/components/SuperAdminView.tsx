@@ -14,6 +14,8 @@ import {
   Bell,
   CheckCircle2,
   Clock,
+  Eye,
+  EyeOff,
   KeyRound,
   Lock,
   Save,
@@ -51,6 +53,8 @@ export const SuperAdminView: React.FC = () => {
   const [envConfigured, setEnvConfigured] = useState(false);
   const [claimed, setClaimed] = useState(false);
   const [passcodeInput, setPasscodeInput] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
+  const [resetMode, setResetMode] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
 
@@ -146,7 +150,12 @@ export const SuperAdminView: React.FC = () => {
     setAuthBusy(true);
     try {
       const token = await firebaseUser.getIdToken();
-      const endpoint = !envConfigured && !claimed ? '/api/super-admin/claim' : '/api/super-admin/verify';
+      const endpoint =
+        !envConfigured && !claimed
+          ? '/api/super-admin/claim'
+          : !envConfigured && resetMode
+            ? '/api/super-admin/reset-passcode'
+            : '/api/super-admin/verify';
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: {
@@ -162,6 +171,7 @@ export const SuperAdminView: React.FC = () => {
       }
       setSuperAdminSessionToken(data.sessionToken);
       setClaimed(true);
+      setResetMode(false);
       setPasscodeInput('');
     } catch {
       setAuthError('Unable to reach Super Admin verification server.');
@@ -233,6 +243,7 @@ export const SuperAdminView: React.FC = () => {
 
   if (!superAdminSessionToken) {
     const needsFirstRunClaim = !envConfigured && !claimed;
+    const isCreatingOrResetting = needsFirstRunClaim || (!envConfigured && resetMode);
     return (
       <div className="max-w-md mx-auto mt-8 rounded-xl border border-slate-200 bg-white p-6 space-y-4 shadow-xs">
         <div className="flex items-center gap-3">
@@ -241,7 +252,11 @@ export const SuperAdminView: React.FC = () => {
           </div>
           <div>
             <h1 className="text-base font-bold text-slate-900">
-              {needsFirstRunClaim ? 'Claim Platform Owner Passcode' : 'Super Admin Verification'}
+              {needsFirstRunClaim
+                ? 'Claim Platform Owner Passcode'
+                : resetMode
+                  ? 'Reset Master Passcode'
+                  : 'Super Admin Verification'}
             </h1>
             <p className="text-xs text-slate-500">{firebaseUser?.email}</p>
           </div>
@@ -250,7 +265,9 @@ export const SuperAdminView: React.FC = () => {
         <p className="text-xs text-slate-600 leading-relaxed">
           {needsFirstRunClaim
             ? 'First-time Platform Owner setup: choose a strong server-verified passcode (min 8 characters) to lock Super Admin controls. It is hashed with scrypt on the server.'
-            : 'Enter your server-side Platform Owner passcode to unlock user approvals, trial controls, and global settings.'}
+            : resetMode
+              ? 'Signed in as verified Platform Owner. Enter a new Master Passcode (min 8 characters) to replace your forgotten passcode.'
+              : 'Enter your server-side Platform Owner passcode to unlock user approvals, trial controls, and global settings.'}
         </p>
 
         {authError && (
@@ -259,18 +276,48 @@ export const SuperAdminView: React.FC = () => {
 
         <form onSubmit={handlePasscodeSubmit} className="space-y-3">
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              {needsFirstRunClaim ? 'Create Super Admin Passcode (min 8 chars)' : 'Super Admin Passcode'}
-            </label>
-            <input
-              type="password"
-              required
-              minLength={needsFirstRunClaim ? 8 : 1}
-              value={passcodeInput}
-              onChange={(e) => setPasscodeInput(e.target.value)}
-              placeholder="Enter passcode…"
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-            />
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-xs font-medium text-slate-700">
+                {needsFirstRunClaim
+                  ? 'Create Super Admin Passcode (min 8 chars)'
+                  : resetMode
+                    ? 'New Master Passcode (min 8 chars)'
+                    : 'Super Admin Passcode'}
+              </label>
+              {!needsFirstRunClaim && !envConfigured && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetMode((prev) => !prev);
+                    setAuthError(null);
+                    setPasscodeInput('');
+                  }}
+                  className="text-[11px] font-semibold text-teal-700 hover:text-teal-800 hover:underline cursor-pointer"
+                >
+                  {resetMode ? 'Back to Verify' : 'Forgot Passcode?'}
+                </button>
+              )}
+            </div>
+            <div className="relative">
+              <input
+                type={showPasscode ? 'text' : 'password'}
+                required
+                minLength={isCreatingOrResetting ? 8 : 1}
+                value={passcodeInput}
+                onChange={(e) => setPasscodeInput(e.target.value)}
+                placeholder={isCreatingOrResetting ? 'Minimum 8 characters…' : 'Enter passcode…'}
+                className="w-full rounded-lg border border-slate-200 pl-3 pr-16 py-2 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPasscode((prev) => !prev)}
+                aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'}
+                className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+              >
+                {showPasscode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>{showPasscode ? 'Hide' : 'Show'}</span>
+              </button>
+            </div>
           </div>
           <button
             type="submit"
@@ -278,9 +325,21 @@ export const SuperAdminView: React.FC = () => {
             className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
           >
             <KeyRound className="w-4 h-4" />
-            {authBusy ? 'Verifying…' : needsFirstRunClaim ? 'Set Passcode & Unlock' : 'Verify & Unlock Controls'}
+            {authBusy
+              ? 'Verifying…'
+              : needsFirstRunClaim
+                ? 'Set Passcode & Unlock'
+                : resetMode
+                  ? 'Reset Passcode & Unlock'
+                  : 'Verify & Unlock Controls'}
           </button>
         </form>
+
+        {!needsFirstRunClaim && envConfigured && (
+          <p className="text-[11px] text-slate-500 leading-relaxed">
+            Forgot your passcode? Since this deployment uses the <code className="font-mono">SUPER_ADMIN_PASSCODE</code> environment variable, update or clear it in your hosting dashboard settings.
+          </p>
+        )}
       </div>
     );
   }
