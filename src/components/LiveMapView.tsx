@@ -160,6 +160,11 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
       const loc = await detectDeviceGps();
       setUserLocation(loc);
       setLocating(false);
+      if (loc.isApproximate) {
+        setMapNotice(
+          `Centered near ${loc.areaHint || 'your network location'} (approximate). Allow Phone/Chrome Location permission for exact GPS.`
+        );
+      }
       if (map) {
         map.panTo(loc);
         map.setZoom(13);

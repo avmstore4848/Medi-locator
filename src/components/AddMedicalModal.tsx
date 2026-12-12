@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { AdvancedMarker, Map as GoogleMap, Pin } from '@vis.gl/react-google-maps';
-import { AlertTriangle, CheckCircle2, Link2, MapPin, Plus, Search, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Crosshair, Link2, MapPin, Plus, Search, X } from 'lucide-react';
 import { BusinessCategory, MedicalSource, MedicalStore } from '../types';
 import { useAuthWorkspace } from '../contexts/AuthWorkspaceContext';
 import { INDIA_STATES_AND_DISTRICTS, getDistrictsForState, getStateCenter } from '../data/indiaLocations';
 import { getTalukasForDistrict } from '../data/indiaGeoHierarchy';
 import {
   BUSINESS_CATEGORY_LABELS,
+  detectDeviceGps,
   extractCoordsFromMapsUrlClient,
   findDuplicateMedical,
   validateIndianPhone,
@@ -32,6 +33,7 @@ export const AddMedicalModal: React.FC<AddMedicalModalProps> = ({ prefill, onClo
   const [mapsLinkInput, setMapsLinkInput] = useState(prefill?.mapsLink || '');
   const [resolvingLink, setResolvingLink] = useState(false);
   const [geocodingCoords, setGeocodingCoords] = useState(false);
+  const [locatingGps, setLocatingGps] = useState(false);
 
   const [name, setName] = useState(prefill?.name || '');
   const [ownerName, setOwnerName] = useState(prefill?.ownerName || '');
@@ -119,6 +121,27 @@ export const AddMedicalModal: React.FC<AddMedicalModalProps> = ({ prefill, onClo
       // non-fatal helper
     } finally {
       setGeocodingCoords(false);
+    }
+  };
+
+  const handleUseMyCurrentGps = async () => {
+    setLocatingGps(true);
+    setError(null);
+    setInfoMsg(null);
+    try {
+      const gps = await detectDeviceGps();
+      setLat(gps.lat);
+      setLng(gps.lng);
+      setInfoMsg(
+        gps.isApproximate
+          ? `Centered near ${gps.areaHint || 'your network location'} (${gps.lat.toFixed(4)}, ${gps.lng.toFixed(4)}). Tap the map to fine-tune the exact shop spot.`
+          : `GPS detected (${gps.lat.toFixed(5)}, ${gps.lng.toFixed(5)}). Auto-filling store address…`
+      );
+      await reverseGeocodeCoords(gps.lat, gps.lng);
+    } catch (err: any) {
+      setError(err?.message || 'Unable to detect GPS location.');
+    } finally {
+      setLocatingGps(false);
     }
   };
 
@@ -480,13 +503,24 @@ export const AddMedicalModal: React.FC<AddMedicalModalProps> = ({ prefill, onClo
 
             {/* Interactive Map Location Picker */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-medium text-slate-700">
                   Click on map to pick exact store coordinates {geocodingCoords ? '(Resolving address…)' : ''}
                 </span>
-                <span className="font-mono tabular-nums text-slate-500">
-                  {lat.toFixed(5)}, {lng.toFixed(5)}
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={locatingGps}
+                    onClick={() => void handleUseMyCurrentGps()}
+                    className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Crosshair className="w-3 h-3" />
+                    {locatingGps ? 'Detecting GPS…' : 'Use My GPS'}
+                  </button>
+                  <span className="font-mono tabular-nums text-slate-500">
+                    {lat.toFixed(5)}, {lng.toFixed(5)}
+                  </span>
+                </div>
               </div>
               <div className="h-52 rounded-lg border border-slate-200 overflow-hidden bg-slate-100">
                 {mapsApiKey ? (

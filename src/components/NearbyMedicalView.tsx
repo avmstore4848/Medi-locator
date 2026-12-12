@@ -204,8 +204,12 @@ export const NearbyMedicalView: React.FC = () => {
         setSearchedPin(null);
         setCoords(origin);
         setUserLocation(origin);
-        const defaultLabel =
-          lang === 'gu'
+        const defaultLabel = origin.isApproximate
+          ? origin.areaHint ||
+            (lang === 'gu'
+              ? 'અંદાજિત લોકેશન (ચોક્કસ GPS માટે Phone Location ચાલુ કરો)'
+              : 'Approx. Network Location (Enable Phone GPS for exact pin)')
+          : lang === 'gu'
             ? 'તમારું હાલનું GPS લોકેશન'
             : lang === 'hi'
               ? 'आपकी वर्तमान GPS लोकेशन'
@@ -219,8 +223,9 @@ export const NearbyMedicalView: React.FC = () => {
           const idToken = firebaseUser ? await firebaseUser.getIdToken().catch(() => undefined) : undefined;
           const rev = await reverseGeocodeIndiaZeroQuota(origin.lat, origin.lng, idToken);
           if (rev?.label) {
-            setUserLocationLabel(rev.label);
-            setLocationLabel(rev.label);
+            const fullLabel = origin.isApproximate ? `~${rev.label} (Approx.)` : rev.label;
+            setUserLocationLabel(fullLabel);
+            setLocationLabel(fullLabel);
           }
         } catch {
           // non-fatal

@@ -9,6 +9,7 @@ import {
 import {
   Building2,
   CalendarCheck,
+  Crosshair,
   Download,
   ExternalLink,
   FolderTree,
@@ -26,6 +27,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { INDIA_STATES_AND_DISTRICTS, getDistrictsForState } from '../data/indiaLocations';
 import {
   buildGoogleMapsDirectionsUrl,
+  detectDeviceGps,
   downloadMedicalsExcelCsv,
   formatDateTime,
   formatTelLink,
@@ -66,6 +68,30 @@ export const MyWorkingMapView: React.FC<MyWorkingMapViewProps> = ({
   const [searchText, setSearchText] = useState('');
   const [selectedStore, setSelectedStore] = useState<MedicalStore | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [myLocation, setMyLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [locatingGps, setLocatingGps] = useState(false);
+
+  const handleMyLocation = async () => {
+    setLocatingGps(true);
+    setNotice(null);
+    try {
+      const gps = await detectDeviceGps();
+      setMyLocation({ lat: gps.lat, lng: gps.lng });
+      if (map) {
+        map.panTo({ lat: gps.lat, lng: gps.lng });
+        map.setZoom(13);
+      }
+      setNotice(
+        gps.isApproximate
+          ? `Centered near ${gps.areaHint || 'your approximate location'} (${gps.lat.toFixed(4)}, ${gps.lng.toFixed(4)}). Enable Phone GPS for exact location.`
+          : `Centered on your current GPS (${gps.lat.toFixed(4)}, ${gps.lng.toFixed(4)}).`
+      );
+    } catch (err: any) {
+      setNotice(err?.message || 'Unable to detect your location.');
+    } finally {
+      setLocatingGps(false);
+    }
+  };
 
   const followUpMedicalIds = useMemo(
     () => new Set(visits.filter((v) => v.followUpStatus === 'PENDING').map((v) => v.medicalId)),
@@ -284,9 +310,20 @@ export const MyWorkingMapView: React.FC<MyWorkingMapViewProps> = ({
               </button>
             ))}
           </div>
-          <span className="text-xs text-slate-500 font-mono tabular-nums">
-            Showing {filteredStores.length} stores on map
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={locatingGps}
+              onClick={() => void handleMyLocation()}
+              className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-60 cursor-pointer"
+            >
+              <Crosshair className="w-3 h-3" />
+              {locatingGps ? 'GPS…' : myLocation ? 'Update My GPS' : 'My Location'}
+            </button>
+            <span className="text-xs text-slate-500 font-mono tabular-nums">
+              Showing {filteredStores.length} stores on map
+            </span>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -381,6 +418,12 @@ export const MyWorkingMapView: React.FC<MyWorkingMapViewProps> = ({
               internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
               style={{ width: '100%', height: '100%' }}
             >
+              {myLocation && (
+                <AdvancedMarker position={myLocation} title="My Location" zIndex={999}>
+                  <Pin background="#E11D48" borderColor="#FFFFFF" glyphColor="#FFFFFF" glyph="ME" />
+                </AdvancedMarker>
+              )}
+
               {filteredStores.map((store) => (
                 <AdvancedMarker
                   key={store.medicalId}
@@ -450,33 +493,51 @@ export const MyWorkingMapView: React.FC<MyWorkingMapViewProps> = ({
           ) : (
             <FreeIndiaMap
               center={
-                filteredStores.length === 1
-                  ? { lat: filteredStores[0].lat, lng: filteredStores[0].lng }
-                  : GUJARAT_DEFAULT_CENTER
+                myLocation
+                  ? myLocation
+                  : filteredStores.length === 1
+                    ? { lat: filteredStores[0].lat, lng: filteredStores[0].lng }
+                    : GUJARAT_DEFAULT_CENTER
               }
-              zoom={filteredStores.length === 1 ? 14 : 7}
-              fitMarkersBounds={filteredStores.length > 1}
+              zoom={myLocation ? 13 : filteredStores.length === 1 ? 14 : 7}
+              fitMarkersBounds={!myLocation && filteredStores.length > 1}
               selectedMarkerId={selectedStore?.medicalId || null}
               onMarkerClick={(marker) => {
                 const found = filteredStores.find((s) => s.medicalId === marker.id);
                 if (found) setSelectedStore(found);
               }}
-              markers={filteredStores.map(
-                (store): FreeMapMarker => ({
-                  id: store.medicalId,
-                  lat: store.lat,
-                  lng: store.lng,
-                  title: store.name,
-                  subtitle: `${store.visitCount} visits`,
-                  address: store.address,
-                  phone: store.phone,
-                  color: getPinColor(store),
-                  directionsUrl:
-                    store.mapsLink ||
-                    buildGoogleMapsDirectionsUrl(store.lat, store.lng, store.placeId, store.name),
-                  zIndexOffset: 120,
-                })
-              )}
+              markers={[
+                ...(myLocation
+                  ? [
+                      {
+                        id: 'my_working_gps',
+                        lat: myLocation.lat,
+                        lng: myLocation.lng,
+                        title: 'My Location (ME)',
+                        subtitle: `${myLocation.lat.toFixed(4)}, ${myLocation.lng.toFixed(4)}`,
+                        color: '#E11D48',
+                        glyph: 'ME',
+                        zIndexOffset: 999,
+                      } as FreeMapMarker,
+                    ]
+                  : []),
+                ...filteredStores.map(
+                  (store): FreeMapMarker => ({
+                    id: store.medicalId,
+                    lat: store.lat,
+                    lng: store.lng,
+                    title: store.name,
+                    subtitle: `${store.visitCount} visits`,
+                    address: store.address,
+                    phone: store.phone,
+                    color: getPinColor(store),
+                    directionsUrl:
+                      store.mapsLink ||
+                      buildGoogleMapsDirectionsUrl(store.lat, store.lng, store.placeId, store.name),
+                    zIndexOffset: 120,
+                  })
+                ),
+              ]}
             />
           )}
 

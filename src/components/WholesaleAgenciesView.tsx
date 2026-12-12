@@ -431,13 +431,16 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
         setRadiusDraft('25');
       }
 
-      let resolvedAreaLabel = '';
+      let resolvedAreaLabel = coords.isApproximate ? coords.areaHint || 'Approx. Network Location' : '';
+      if (resolvedAreaLabel) {
+        setGpsAreaLabel(resolvedAreaLabel);
+      }
       try {
         const idToken = firebaseUser ? await firebaseUser.getIdToken().catch(() => undefined) : undefined;
         const rev = await reverseGeocodeIndiaZeroQuota(coords.lat, coords.lng, idToken);
         if (rev) {
-          resolvedAreaLabel = rev.label;
-          setGpsAreaLabel(rev.label);
+          resolvedAreaLabel = coords.isApproximate ? `~${rev.label} (Approx.)` : rev.label;
+          setGpsAreaLabel(resolvedAreaLabel);
           if (rev.state) {
             const matchedSt = matchIndianStateName(rev.state);
             if (matchedSt) setStateFilter(matchedSt);

@@ -42,6 +42,7 @@ import { AppLanguage, LANGUAGE_LABELS } from '../data/translations';
 import { INDIA_STATES_AND_DISTRICTS } from '../data/indiaLocations';
 import { GUJARAT_DISTRICTS_HIERARCHY } from '../data/indiaGeoHierarchy';
 import { AppDownloadModal } from './AppDownloadModal';
+import { AppUpdateButton } from './AppUpdateButton';
 import { SopContent } from './SopContent';
 import { APP_VERSION } from '../lib/version';
 
@@ -507,6 +508,8 @@ export const AuthScreen: React.FC = () => {
             <BookOpen className="w-3.5 h-3.5 text-teal-600" />
             <span>{t('appSopBtn')}</span>
           </button>
+
+          <AppUpdateButton compact />
 
           <button
             type="button"

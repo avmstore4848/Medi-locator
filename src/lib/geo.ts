@@ -30,68 +30,241 @@ export interface GpsPositionResult {
   lat: number;
   lng: number;
   accuracy?: number;
+  isApproximate?: boolean;
+  areaHint?: string;
 }
 
-/**
- * Multi-attempt device GPS detector optimized for Android APKs / mobile WebViews:
- * 1. Tries high-accuracy GPS first (short timeout so indoors doesn't hang).
- * 2. Automatically falls back to network/WiFi/cell positioning (`enableHighAccuracy: false`)
- *    if hardware GPS times out or returns POSITION_UNAVAILABLE.
- */
-export function detectDeviceGps(opts?: {
-  highAccuracyTimeoutMs?: number;
-  fallbackTimeoutMs?: number;
-}): Promise<GpsPositionResult> {
-  return new Promise((resolve, reject) => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      reject(new Error('GPS / Location services are not available on this device.'));
-      return;
+const LAST_GPS_STORAGE_KEY = 'medi_locator_last_gps_v1';
+
+function readCachedDeviceGps(): GpsPositionResult | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.localStorage.getItem(LAST_GPS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      lat?: number;
+      lng?: number;
+      accuracy?: number;
+      areaHint?: string;
+      savedAtMs?: number;
+    };
+    if (
+      typeof parsed.lat === 'number' &&
+      typeof parsed.lng === 'number' &&
+      Number.isFinite(parsed.lat) &&
+      Number.isFinite(parsed.lng) &&
+      Date.now() - (parsed.savedAtMs || 0) < 24 * 60 * 60 * 1000
+    ) {
+      return {
+        lat: parsed.lat,
+        lng: parsed.lng,
+        accuracy: parsed.accuracy,
+        isApproximate: true,
+        areaHint: parsed.areaHint || 'Last Saved Location',
+      };
     }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
 
-    const highTimeout = opts?.highAccuracyTimeoutMs ?? 7000;
-    const lowTimeout = opts?.fallbackTimeoutMs ?? 12000;
+function saveCachedDeviceGps(pos: GpsPositionResult): void {
+  try {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(
+      LAST_GPS_STORAGE_KEY,
+      JSON.stringify({
+        lat: pos.lat,
+        lng: pos.lng,
+        accuracy: pos.accuracy,
+        areaHint: pos.areaHint,
+        savedAtMs: Date.now(),
+      })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
 
+async function fetchNetworkApproximateLocation(): Promise<GpsPositionResult | null> {
+  const tryEndpoint = async (
+    url: string,
+    parse: (json: any) => GpsPositionResult | null
+  ): Promise<GpsPositionResult | null> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const resp = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      return parse(data);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const geoJs = await tryEndpoint('https://get.geojs.io/v1/ip/geo.json', (d) => {
+    const lat = Number(d?.latitude);
+    const lng = Number(d?.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat === 0 || lng === 0) return null;
+    const hint = [d?.city, d?.region].filter(Boolean).join(', ');
+    return { lat, lng, isApproximate: true, areaHint: hint ? `${hint} (Network)` : 'Network Location' };
+  });
+  if (geoJs) return geoJs;
+
+  const ipWho = await tryEndpoint('https://ipwho.is/', (d) => {
+    if (d?.success === false) return null;
+    const lat = Number(d?.latitude);
+    const lng = Number(d?.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat === 0 || lng === 0) return null;
+    const hint = [d?.city, d?.region].filter(Boolean).join(', ');
+    return { lat, lng, isApproximate: true, areaHint: hint ? `${hint} (Network)` : 'Network Location' };
+  });
+  return ipWho;
+}
+
+function tryBrowserGeolocationFix(
+  options: PositionOptions
+): Promise<GpsPositionResult> {
+  return new Promise((resolve, reject) => {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         resolve({
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
           accuracy: pos.coords.accuracy,
+          isApproximate: false,
         });
       },
-      (err) => {
-        // Permission denied cannot be bypassed by low-accuracy fallback
-        if (err && err.code === 1) {
-          reject(
-            new Error(
-              'Location permission is disabled. Allow Location access in Phone Settings or Browser, or tap "Pin on Map" to choose your spot manually.'
-            )
-          );
-          return;
-        }
-        // Retry with network/cell/WiFi accuracy (much faster indoors & in Android WebViews)
-        navigator.geolocation.getCurrentPosition(
-          (pos2) => {
-            resolve({
-              lat: pos2.coords.latitude,
-              lng: pos2.coords.longitude,
-              accuracy: pos2.coords.accuracy,
-            });
-          },
-          (err2) => {
-            reject(
-              new Error(
-                err2?.message ||
-                  'Unable to detect GPS automatically. Turn on Phone GPS or tap "Pin on Map" / pick a City above.'
-              )
-            );
-          },
-          { enableHighAccuracy: false, timeout: lowTimeout, maximumAge: 300000 }
-        );
-      },
-      { enableHighAccuracy: true, timeout: highTimeout, maximumAge: 60000 }
+      (err) => reject(err),
+      options
     );
   });
+}
+
+function tryWatchPositionRace(timeoutMs: number): Promise<GpsPositionResult> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let watchId: number | null = null;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (watchId !== null) {
+        try {
+          navigator.geolocation.clearWatch(watchId);
+        } catch {
+          // ignore
+        }
+      }
+      fn();
+    };
+    const timer = setTimeout(() => {
+      finish(() => reject(new Error('GPS watch timed out')));
+    }, timeoutMs);
+
+    try {
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          clearTimeout(timer);
+          finish(() =>
+            resolve({
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              accuracy: pos.coords.accuracy,
+              isApproximate: false,
+            })
+          );
+        },
+        (err) => {
+          if (err?.code === 1) {
+            clearTimeout(timer);
+            finish(() => reject(err));
+          }
+        },
+        { enableHighAccuracy: false, timeout: timeoutMs, maximumAge: 600000 }
+      );
+    } catch (err) {
+      clearTimeout(timer);
+      finish(() => reject(err));
+    }
+  });
+}
+
+/**
+ * Multi-stage device GPS detector optimized for Android APKs, Shortcuts & WebViews:
+ * 1. Tries high-accuracy GPS (`enableHighAccuracy: true`).
+ * 2. Races network/WiFi positioning (`enableHighAccuracy: false`) + `watchPosition` for Android cold starts.
+ * 3. Falls back to client-side Geo-IP / cached GPS when `allowNetworkFallback !== false` so maps
+ *    never fail blank inside restricted WebViews or indoor APKs.
+ */
+export async function detectDeviceGps(opts?: {
+  highAccuracyTimeoutMs?: number;
+  fallbackTimeoutMs?: number;
+  allowNetworkFallback?: boolean;
+}): Promise<GpsPositionResult> {
+  const highTimeout = opts?.highAccuracyTimeoutMs ?? 5500;
+  const lowTimeout = opts?.fallbackTimeoutMs ?? 8000;
+  const allowFallback = opts?.allowNetworkFallback !== false;
+
+  let permissionDenied = false;
+
+  if (typeof navigator !== 'undefined' && navigator.geolocation) {
+    try {
+      const exact = await tryBrowserGeolocationFix({
+        enableHighAccuracy: true,
+        timeout: highTimeout,
+        maximumAge: 60000,
+      });
+      saveCachedDeviceGps(exact);
+      return exact;
+    } catch (err: any) {
+      if (err?.code === 1) {
+        permissionDenied = true;
+      }
+    }
+
+    if (!permissionDenied) {
+      try {
+        const fallbackFix = await Promise.any([
+          tryBrowserGeolocationFix({
+            enableHighAccuracy: false,
+            timeout: lowTimeout,
+            maximumAge: 600000,
+          }),
+          tryWatchPositionRace(Math.min(lowTimeout, 5000)),
+        ]);
+        saveCachedDeviceGps(fallbackFix);
+        return fallbackFix;
+      } catch (err: any) {
+        if (err?.code === 1) {
+          permissionDenied = true;
+        }
+      }
+    }
+  }
+
+  if (allowFallback) {
+    const netLoc = await fetchNetworkApproximateLocation();
+    if (netLoc) {
+      return netLoc;
+    }
+    const cached = readCachedDeviceGps();
+    if (cached) {
+      return cached;
+    }
+  }
+
+  if (permissionDenied) {
+    throw new Error(
+      'Location permission is disabled in Phone/Chrome settings. Allow Location access for exact GPS, or tap "Pin on Map".'
+    );
+  }
+  throw new Error(
+    'Unable to detect GPS automatically. Turn on Phone GPS or tap "Pin on Map" / pick a City above.'
+  );
 }
 
 export function normalizePhone(phone: string): string {

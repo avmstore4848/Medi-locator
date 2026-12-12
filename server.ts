@@ -34,11 +34,15 @@ async function startServer() {
           if (noCacheFiles.has(base)) {
             res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
           }
+          if (base === 'index.html') {
+            res.setHeader('Permissions-Policy', 'geolocation=*');
+          }
         },
       })
     );
     app.get('*', (_req, res) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+      res.setHeader('Permissions-Policy', 'geolocation=*');
       res.sendFile(path.resolve(distDir, 'index.html'));
     });
   }

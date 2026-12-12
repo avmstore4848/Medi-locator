@@ -32,6 +32,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthScreen } from './components/AuthScreen';
 import { LockedWorkspaceScreen, TrialWarningBanner } from './components/AccountGateBanner';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { AppUpdateButton } from './components/AppUpdateButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { DashboardView } from './components/DashboardView';
 import { LiveMapView } from './components/LiveMapView';
@@ -394,6 +395,7 @@ const AppShell: React.FC<{
                 <span>SOP</span>
               </button>
 
+              <AppUpdateButton compact />
               <PWAInstallButton />
               {permissions.canAddMedical && (
                 <button
@@ -555,6 +557,7 @@ const AppShell: React.FC<{
                   </button>
                 ))}
               </div>
+              <AppUpdateButton className="w-full" />
               {firebaseUser ? (
                 <button
                   type="button"
