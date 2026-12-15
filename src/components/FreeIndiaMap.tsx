@@ -56,13 +56,6 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function normalizeAngleDelta(deg: number): number {
-  let d = deg;
-  while (d > 180) d -= 360;
-  while (d < -180) d += 360;
-  return d;
-}
-
 function buildPopupHtml(m: FreeMapMarker, userLocation?: { lat: number; lng: number } | null): string {
   const dirUrl =
     m.directionsUrl ||
@@ -327,12 +320,27 @@ export const FreeIndiaMap: React.FC<FreeIndiaMapProps> = ({
         },
       });
 
-      // Let MapLibre handle crisp fractional pinch-zoom while our passive 2-finger listener handles responsive twist rotation & vertical tilt
+      // Let MapLibre's native HandlerManager run pinch-zoom + 2-finger twist rotation simultaneously at 60fps
       map.touchZoomRotate.enable();
-      map.touchZoomRotate.disableRotation();
+      map.touchZoomRotate.enableRotation();
       map.touchZoomRotate.setZoomThreshold(0.03);
       map.touchZoomRotate.setZoomRate(1.1);
       map.touchPitch.disable();
+
+      // Lower MapLibre's strict ~30-45 deg twist deadzone down to an instant 2.5 deg so 2-finger rotation responds immediately on mobile
+      const touchRotate = (map.touchZoomRotate as unknown as {
+        _touchRotate?: {
+          _startVector?: { angleWith?: (v: unknown) => number };
+          _isBelowThreshold?: (v: { angleWith?: (sv: unknown) => number }) => boolean;
+        };
+      })?._touchRotate;
+      if (touchRotate) {
+        touchRotate._isBelowThreshold = function (v) {
+          if (!this._startVector || typeof v?.angleWith !== 'function') return false;
+          const angleDeg = Math.abs((v.angleWith(this._startVector) * 180) / Math.PI);
+          return angleDeg < 2.5;
+        };
+      }
     } catch {
       setUseWebGl(false);
       return;
@@ -340,80 +348,6 @@ export const FreeIndiaMap: React.FC<FreeIndiaMapProps> = ({
 
     glMapRef.current = map;
     map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
-
-    // Direct 2-finger twist rotation (3.5 deg threshold) & vertical 2-finger tilt
-    let twoFingerState: {
-      startAngle: number;
-      prevAngle: number;
-      rotating: boolean;
-      startAvgY: number;
-      prevAvgY: number;
-      tilting: boolean;
-    } | null = null;
-
-    const onTouchStart = (e: TouchEvent) => {
-      if (e.touches.length === 2) {
-        const t0 = e.touches[0];
-        const t1 = e.touches[1];
-        const angle = (Math.atan2(t1.clientY - t0.clientY, t1.clientX - t0.clientX) * 180) / Math.PI;
-        const avgY = (t0.clientY + t1.clientY) / 2;
-        twoFingerState = {
-          startAngle: angle,
-          prevAngle: angle,
-          rotating: false,
-          startAvgY: avgY,
-          prevAvgY: avgY,
-          tilting: false,
-        };
-      } else {
-        twoFingerState = null;
-      }
-    };
-
-    const onTouchMove = (e: TouchEvent) => {
-      if (!twoFingerState || e.touches.length !== 2) return;
-      const t0 = e.touches[0];
-      const t1 = e.touches[1];
-      const curAngle = (Math.atan2(t1.clientY - t0.clientY, t1.clientX - t0.clientX) * 180) / Math.PI;
-      const curAvgY = (t0.clientY + t1.clientY) / 2;
-
-      const totalTwist = Math.abs(normalizeAngleDelta(curAngle - twoFingerState.startAngle));
-      if (!twoFingerState.rotating && totalTwist >= 3.5) {
-        twoFingerState.rotating = true;
-        twoFingerState.prevAngle = curAngle;
-      }
-
-      if (twoFingerState.rotating) {
-        const dAngle = normalizeAngleDelta(curAngle - twoFingerState.prevAngle);
-        twoFingerState.prevAngle = curAngle;
-        if (Math.abs(dAngle) > 0.05 && Math.abs(dAngle) < 45) {
-          map.setBearing(map.getBearing() - dAngle);
-        }
-      } else {
-        const totalVertical = Math.abs(curAvgY - twoFingerState.startAvgY);
-        if (!twoFingerState.tilting && totalVertical >= 18) {
-          twoFingerState.tilting = true;
-          twoFingerState.prevAvgY = curAvgY;
-        }
-        if (twoFingerState.tilting) {
-          const dyAvg = curAvgY - twoFingerState.prevAvgY;
-          twoFingerState.prevAvgY = curAvgY;
-          const nextPitch = Math.max(0, Math.min(55, map.getPitch() - dyAvg * 0.25));
-          map.setPitch(nextPitch);
-        }
-      }
-    };
-
-    const onTouchEnd = (e: TouchEvent) => {
-      if (e.touches.length < 2) {
-        twoFingerState = null;
-      }
-    };
-
-    el.addEventListener('touchstart', onTouchStart, { passive: true });
-    el.addEventListener('touchmove', onTouchMove, { passive: true });
-    el.addEventListener('touchend', onTouchEnd, { passive: true });
-    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
     const onWebGlLost = () => {
       setUseWebGl(false);
@@ -501,10 +435,6 @@ export const FreeIndiaMap: React.FC<FreeIndiaMapProps> = ({
     return () => {
       clearTimeout(timer);
       if (ro) ro.disconnect();
-      el.removeEventListener('touchstart', onTouchStart);
-      el.removeEventListener('touchmove', onTouchMove);
-      el.removeEventListener('touchend', onTouchEnd);
-      el.removeEventListener('touchcancel', onTouchEnd);
       canvas?.removeEventListener('webglcontextlost', onWebGlLost);
       glMarkersRef.current.forEach(({ marker }) => marker.remove());
       glMarkersRef.current.clear();

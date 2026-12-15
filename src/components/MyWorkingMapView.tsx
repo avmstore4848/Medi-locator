@@ -4,6 +4,7 @@ import {
   InfoWindow,
   Map as GoogleMap,
   Pin,
+  RenderingType,
   useMap,
 } from '@vis.gl/react-google-maps';
 import {
@@ -430,6 +431,7 @@ export const MyWorkingMapView: React.FC<MyWorkingMapViewProps> = ({
             <GoogleMap
               id="my-working-map"
               mapId="DEMO_MAP_ID"
+              renderingType={RenderingType.VECTOR}
               defaultCenter={GUJARAT_DEFAULT_CENTER}
               defaultZoom={7}
               gestureHandling="greedy"

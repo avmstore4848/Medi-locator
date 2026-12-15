@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AdvancedMarker, Map as GoogleMap, Pin, useMap } from '@vis.gl/react-google-maps';
+import { AdvancedMarker, Map as GoogleMap, Pin, RenderingType, useMap } from '@vis.gl/react-google-maps';
 import { AlertTriangle, CheckCircle2, Crosshair, Link2, MapPin, Plus, Search, X } from 'lucide-react';
 import { BusinessCategory, MedicalSource, MedicalStore } from '../types';
 import { useAuthWorkspace } from '../contexts/AuthWorkspaceContext';
@@ -534,6 +534,7 @@ export const AddMedicalModal: React.FC<AddMedicalModalProps> = ({ prefill, onClo
                   <GoogleMap
                     id="add-medical-picker-map"
                     mapId="DEMO_MAP_ID"
+                    renderingType={RenderingType.VECTOR}
                     defaultCenter={{ lat, lng }}
                     defaultZoom={stateVal ? 8 : 5}
                     gestureHandling="greedy"

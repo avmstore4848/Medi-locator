@@ -4,6 +4,7 @@ import {
   InfoWindow,
   Map as GoogleMap,
   Pin,
+  RenderingType,
   useMap,
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
@@ -246,25 +247,28 @@ export const NearbyMedicalView: React.FC = () => {
 
   const handleSetManualMyLocation = async (pt: { lat: number; lng: number }) => {
     setUserLocation(pt);
-    if (!coords) setCoords(pt);
+    setSearchedPin(null);
+    setCoords(pt);
     setPinMyLocationMode(false);
     setError(null);
     let label = `Pinned (${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)})`;
     setUserLocationLabel(label);
+    setLocationLabel(label);
     try {
       const idToken = firebaseUser ? await firebaseUser.getIdToken().catch(() => undefined) : undefined;
       const rev = await reverseGeocodeIndiaZeroQuota(pt.lat, pt.lng, idToken);
       if (rev?.label) {
         label = rev.label;
         setUserLocationLabel(rev.label);
+        setLocationLabel(rev.label);
       }
     } catch {
       // non-fatal
     }
     setSaveMessage(
       lang === 'gu'
-        ? `તમારું લોકેશન અહીં સેટ થયું: ${label}. હવે કોઈ પણ મેડિકલ પર ક્લિક કરીને રસ્તો (Directions) જુઓ.`
-        : `Your location is pinned at ${label}. Click any medical store to view the route & directions from here.`
+        ? `મેન્યુઅલ પિન "${label}" પર સેટ થયો. આસપાસના (${radiusKm} km) મેડિકલ સ્ટોર ચેક થઈ રહ્યા છે.`
+        : `Manual pin placed at ${label}. Scanning medical stores within ${radiusKm} km.`
     );
   };
 
@@ -986,6 +990,8 @@ export const NearbyMedicalView: React.FC = () => {
                 hasCircle={true}
                 showCircle={showRadiusCircle}
                 onToggleCircle={() => setShowRadiusCircle((v) => !v)}
+                pinMode={pinMyLocationMode}
+                onTogglePinMode={() => setPinMyLocationMode((prev) => !prev)}
                 locatingGps={locating}
                 onDetectGps={() => detectLocation(false)}
                 onSearchLocation={(res) => {
@@ -1004,6 +1010,7 @@ export const NearbyMedicalView: React.FC = () => {
                   <GoogleMap
                     id="nearby-explorer-map"
                     mapId="DEMO_MAP_ID"
+                    renderingType={RenderingType.VECTOR}
                     defaultCenter={coords}
                     defaultZoom={13}
                     gestureHandling="greedy"

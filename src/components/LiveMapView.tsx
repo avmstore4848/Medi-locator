@@ -4,6 +4,7 @@ import {
   InfoWindow,
   Map as GoogleMap,
   Pin,
+  RenderingType,
   useMap,
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
@@ -35,6 +36,7 @@ import {
   districtsMatch,
   filterRetailMedicalsOnly,
   resolveIndianAreaZeroQuota,
+  reverseGeocodeIndiaZeroQuota,
   scanAreaPharmaciesDeep,
   ScanProgressInfo,
   triggerQuotaEventIfNeeded,
@@ -69,6 +71,7 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
   const [showDiscovered, setShowDiscovered] = useState(true);
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [searchedMapCenter, setSearchedMapCenter] = useState<{ lat: number; lng: number; label: string } | null>(null);
+  const [pinScanMode, setPinScanMode] = useState(false);
   const [locating, setLocating] = useState(false);
 
   const [suggestions, setSuggestions] = useState<google.maps.places.AutocompleteSuggestion[]>([]);
@@ -175,6 +178,29 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
       setLocating(false);
       setMapNotice(err?.message || 'Unable to detect current location. Check browser location permission.');
     }
+  };
+
+  const handleManualPinOnMap = async (pt: { lat: number; lng: number }) => {
+    setPinScanMode(false);
+    setUserLocation(pt);
+    let label = `Pinned (${pt.lat.toFixed(4)}, ${pt.lng.toFixed(4)})`;
+    setSearchedMapCenter({ lat: pt.lat, lng: pt.lng, label });
+    try {
+      const idToken = firebaseUser ? await firebaseUser.getIdToken().catch(() => undefined) : undefined;
+      const rev = await reverseGeocodeIndiaZeroQuota(pt.lat, pt.lng, idToken);
+      if (rev?.label) {
+        label = rev.label;
+        setSearchedMapCenter({ lat: pt.lat, lng: pt.lng, label });
+      }
+    } catch {
+      // non-fatal
+    }
+    if (map) {
+      map.panTo(pt);
+      map.setZoom(13);
+    }
+    setMapNotice(`Manual pin placed at ${label}. Scanning nearby medical stores…`);
+    void handleSearchGooglePharmacies(pt, `${label}, India`);
   };
 
   const handleStopScan = () => {
@@ -508,6 +534,8 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         <InteractiveMapFrame
           className="xl:col-span-8 rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[440px] lg:h-[580px]"
+          pinMode={pinScanMode}
+          onTogglePinMode={() => setPinScanMode((p) => !p)}
           locatingGps={locating}
           onDetectGps={handleUseMyLocation}
           onSearchLocation={(res) => {
@@ -524,6 +552,7 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
             <>
               <GoogleMap
                 mapId="DEMO_MAP_ID"
+                renderingType={RenderingType.VECTOR}
                 defaultCenter={INDIA_CENTER}
                 defaultZoom={5}
                 gestureHandling="greedy"
@@ -534,6 +563,11 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
                 zoomControl={true}
                 internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
                 style={{ width: '100%', height: '100%' }}
+                onClick={(ev) => {
+                  if (pinScanMode && ev.detail?.latLng) {
+                    void handleManualPinOnMap({ lat: ev.detail.latLng.lat, lng: ev.detail.latLng.lng });
+                  }
+                }}
               >
                 {/* Current User Location Marker */}
                 {userLocation && (
@@ -703,6 +737,12 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
               zoom={searchedMapCenter ? 12 : userLocation ? 12 : districtFilter ? 10 : stateFilter ? 7 : 5}
               userLocation={userLocation ? { ...userLocation, label: 'Your Current Location' } : null}
               searchCenter={searchedMapCenter}
+              interactivePinMode={pinScanMode}
+              onMapClick={(clickedLat, clickedLng) => {
+                if (pinScanMode) {
+                  void handleManualPinOnMap({ lat: clickedLat, lng: clickedLng });
+                }
+              }}
               fitMarkersBounds={!searchedMapCenter && !userLocation && filteredSaved.length + (showDiscovered ? discovered.length : 0) > 1}
               selectedMarkerId={
                 selected

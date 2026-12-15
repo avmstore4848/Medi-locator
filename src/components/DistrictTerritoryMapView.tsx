@@ -4,6 +4,7 @@ import {
   InfoWindow,
   Map as GoogleMap,
   Pin,
+  RenderingType,
   useMap,
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
@@ -650,8 +651,12 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
   }, [activeMedicals, markedPin, nearbyCategory, radiusKm]);
 
   // Live discovery strictly for chosen category around Marked Pin (Google Places or free OSM fallback)
-  const handleScanNearbyCategory = async (categoryOverride?: BusinessCategory) => {
-    if (!markedPin) return;
+  const handleScanNearbyCategory = async (
+    categoryOverride?: BusinessCategory,
+    pointOverride?: MarkedPointState
+  ) => {
+    const targetPoint = pointOverride || markedPin;
+    if (!targetPoint) return;
     const targetCat = categoryOverride || nearbyCategory;
     if (scanSignalRef.current) scanSignalRef.current.cancelled = true;
     const signal = { cancelled: false };
@@ -663,10 +668,10 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
 
     try {
       const results = await scanCategoryAroundPoint(placesLib, {
-        origin: { lat: markedPin.lat, lng: markedPin.lng },
+        origin: { lat: targetPoint.lat, lng: targetPoint.lng },
         radiusKm,
         category: targetCat,
-        locationLabel: [markedPin.village || markedPin.taluka || activePlaceTitle, selectedState]
+        locationLabel: [targetPoint.village || targetPoint.taluka || activePlaceTitle, selectedState]
           .filter(Boolean)
           .join(', '),
         onProgress: (info) => {
@@ -1117,6 +1122,8 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
             hasCircle={Boolean(markedPin)}
             showCircle={showRadiusCircle}
             onToggleCircle={() => setShowRadiusCircle((v) => !v)}
+            pinMode={markMode}
+            onTogglePinMode={() => setMarkMode((m) => !m)}
             locatingGps={locatingGps}
             onDetectGps={handleLocateGpsPin}
             onSearchLocation={(res) => {
@@ -1124,19 +1131,18 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
                 map.panTo({ lat: res.lat, lng: res.lng });
                 map.setZoom(res.pincode ? 13 : 12);
               }
+              const nextPt: MarkedPointState = {
+                lat: res.lat,
+                lng: res.lng,
+                label: res.label,
+                pincode: res.pincode,
+                district: res.district || activePlaceTitle,
+                state: res.state || selectedState,
+                city: res.label,
+              };
               setInspectorTab('NEARBY');
-              void placeAnchorPin(
-                {
-                  lat: res.lat,
-                  lng: res.lng,
-                  label: res.label,
-                  pincode: res.pincode,
-                  district: res.district || activePlaceTitle,
-                  state: res.state || selectedState,
-                  city: res.label,
-                },
-                false
-              );
+              void placeAnchorPin(nextPt, false);
+              void handleScanNearbyCategory(nearbyCategory, nextPt);
             }}
           >
             {loadingTerritory && (
@@ -1150,6 +1156,7 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
               <>
                 <GoogleMap
                   mapId="DEMO_MAP_ID"
+                  renderingType={RenderingType.VECTOR}
                   defaultCenter={{ lat: 21.7051, lng: 72.9959 }}
                   defaultZoom={9}
                   gestureHandling="greedy"
@@ -1164,18 +1171,17 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
                 if (!markMode) return;
                 const clicked = ev.detail?.latLng;
                 if (clicked) {
-                  void placeAnchorPin(
-                    {
-                      lat: clicked.lat,
-                      lng: clicked.lng,
-                      label: `Marked Pin (${clicked.lat.toFixed(4)}, ${clicked.lng.toFixed(4)})`,
-                      district: activePlaceTitle,
-                      state: selectedState,
-                      city: activePlaceTitle,
-                    },
-                    true
-                  );
+                  const pt: MarkedPointState = {
+                    lat: clicked.lat,
+                    lng: clicked.lng,
+                    label: `Marked Pin (${clicked.lat.toFixed(4)}, ${clicked.lng.toFixed(4)})`,
+                    district: activePlaceTitle,
+                    state: selectedState,
+                    city: activePlaceTitle,
+                  };
+                  void placeAnchorPin(pt, true);
                   setInspectorTab('NEARBY');
+                  void handleScanNearbyCategory(nearbyCategory, pt);
                 }
               }}
             >
@@ -1441,18 +1447,17 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
                 interactivePinMode={markMode}
                 onMapClick={(clickedLat, clickedLng) => {
                   if (!markMode) return;
-                  void placeAnchorPin(
-                    {
-                      lat: clickedLat,
-                      lng: clickedLng,
-                      label: `Marked Pin (${clickedLat.toFixed(4)}, ${clickedLng.toFixed(4)})`,
-                      district: activePlaceTitle,
-                      state: selectedState,
-                      city: activePlaceTitle,
-                    },
-                    true
-                  );
+                  const pt: MarkedPointState = {
+                    lat: clickedLat,
+                    lng: clickedLng,
+                    label: `Marked Pin (${clickedLat.toFixed(4)}, ${clickedLng.toFixed(4)})`,
+                    district: activePlaceTitle,
+                    state: selectedState,
+                    city: activePlaceTitle,
+                  };
+                  void placeAnchorPin(pt, true);
                   setInspectorTab('NEARBY');
+                  void handleScanNearbyCategory(nearbyCategory, pt);
                 }}
                 onMarkerClick={(marker) => {
                   if (marker.id.startsWith('pin_')) {
@@ -1691,6 +1696,9 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
                         onClick={() => {
                           setNearbyCategory(tab.id);
                           setDiscovered([]);
+                          if (markedPin) {
+                            void handleScanNearbyCategory(tab.id, markedPin);
+                          }
                         }}
                         className={`rounded-md px-2 py-1.5 text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap truncate ${
                           active

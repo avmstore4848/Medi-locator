@@ -4,6 +4,7 @@ import {
   InfoWindow,
   Map as GoogleMap,
   Pin,
+  RenderingType,
   useMap,
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
@@ -1703,6 +1704,7 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
                 <GoogleMap
                   id="district-explorer-map"
                   mapId="DEMO_MAP_ID"
+                  renderingType={RenderingType.VECTOR}
                   defaultCenter={targetMapView.center}
                   defaultZoom={targetMapView.zoom}
                   gestureHandling="greedy"

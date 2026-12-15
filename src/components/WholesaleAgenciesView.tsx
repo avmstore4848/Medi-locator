@@ -4,6 +4,7 @@ import {
   InfoWindow,
   Map as GoogleMap,
   Pin,
+  RenderingType,
   useMap,
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
@@ -483,8 +484,15 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
 
   const handleSetManualMyLocation = async (coords: { lat: number; lng: number }) => {
     setGpsCoords(coords);
+    setCustomCenter(coords);
+    setNearbyGpsMode(true);
     setPinMyLocationMode(false);
     setError(null);
+    const radius = customRadiusKm > 0 ? customRadiusKm : 25;
+    if (customRadiusKm === 0) {
+      setCustomRadiusKm(25);
+      setRadiusDraft('25');
+    }
     let label = `Pinned (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})`;
     setGpsAreaLabel(label);
     try {
@@ -499,9 +507,15 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
     }
     setNotice(
       lang === 'gu'
-        ? `તમારું લોકેશન અહીં સેટ થયું: ${label}. હવે કોઈ પણ એજન્સી પર ક્લિક કરીને સીધો રસ્તો (Directions) જુઓ.`
-        : `Your location is pinned at ${label}. Click any wholesale agency to view the route & directions from here.`
+        ? `મેન્યુઅલ પિન "${label}" પર સેટ થયો. આસપાસની (${radius} km) હોલસેલ એજન્સીઓ ચેક થઈ રહી છે.`
+        : `Manual pin placed at ${label}. Scanning wholesale agencies within ${radius} km.`
     );
+    void runLiveWholesaleScan({
+      center: coords,
+      radiusKm: radius,
+      nearbyGps: true,
+      locationText: label,
+    });
   };
 
   const selectAgencyForRoute = (pin: MapPinItem) => {
@@ -1193,6 +1207,8 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
             hasCircle={customRadiusKm > 0}
             showCircle={showRadiusCircle}
             onToggleCircle={() => setShowRadiusCircle((v) => !v)}
+            pinMode={pinMyLocationMode}
+            onTogglePinMode={() => setPinMyLocationMode((prev) => !prev)}
             locatingGps={locating}
             onDetectGps={() => handleUseGpsLocation(false)}
             onSearchLocation={(res) => {
@@ -1215,6 +1231,7 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
               <GoogleMap
                 id="wholesale-agencies-map"
                 mapId="DEMO_MAP_ID"
+                renderingType={RenderingType.VECTOR}
                 defaultCenter={targetCenter}
                 defaultZoom={7}
                 gestureHandling="greedy"

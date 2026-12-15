@@ -33,6 +33,8 @@
   }
 }
 
+.maplibregl-map,
+.maplibregl-canvas-container,
 .maplibregl-canvas,
 .leaflet-container {
   touch-action: none !important;

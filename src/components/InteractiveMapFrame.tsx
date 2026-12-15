@@ -4,6 +4,7 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  MapPin,
   Maximize2,
   Minimize2,
   Search,
@@ -32,6 +33,8 @@ export interface InteractiveMapFrameProps {
   hasCircle?: boolean;
   showCircle?: boolean;
   onToggleCircle?: () => void;
+  pinMode?: boolean;
+  onTogglePinMode?: () => void;
   searchPlaceholder?: string;
 }
 
@@ -44,6 +47,8 @@ export const InteractiveMapFrame: React.FC<InteractiveMapFrameProps> = ({
   hasCircle = false,
   showCircle = true,
   onToggleCircle,
+  pinMode = false,
+  onTogglePinMode,
   searchPlaceholder,
 }) => {
   const { firebaseUser } = useAuthWorkspace();
@@ -266,7 +271,39 @@ export const InteractiveMapFrame: React.FC<InteractiveMapFrameProps> = ({
           </div>
         )}
 
-        <div className="pointer-events-auto flex items-center gap-1.5 ml-auto shrink-0">
+        <div className="pointer-events-auto flex items-center gap-1.5 ml-auto shrink-0 flex-wrap justify-end">
+          {onTogglePinMode && (
+            <button
+              type="button"
+              onClick={onTogglePinMode}
+              title={
+                lang === 'gu'
+                  ? 'મેપ પર ગમે ત્યાં પિન મૂકીને તે વિસ્તારના મેડિકલ/એજન્સી ચેક કરો'
+                  : 'Drop a pin anywhere on the map to check stores & agencies around it'
+              }
+              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold shadow-md backdrop-blur-xs cursor-pointer transition-colors ${
+                pinMode
+                  ? 'border-rose-600 bg-rose-600 text-white animate-pulse'
+                  : 'border-slate-200 bg-white/95 text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200'
+              }`}
+            >
+              <MapPin className="w-3.5 h-3.5" />
+              <span>
+                {pinMode
+                  ? lang === 'gu'
+                    ? 'મેપ પર ટેપ કરો…'
+                    : lang === 'hi'
+                      ? 'मैप पर टैप करें…'
+                      : 'Tap Map…'
+                  : lang === 'gu'
+                    ? 'પિન મૂકો'
+                    : lang === 'hi'
+                      ? 'पिन लगाएं'
+                      : 'Drop Pin'}
+              </span>
+            </button>
+          )}
+
           {hasCircle && onToggleCircle && (
             <button
               type="button"
