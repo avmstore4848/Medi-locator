@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { AdvancedMarker, Map as GoogleMap, Pin } from '@vis.gl/react-google-maps';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AdvancedMarker, Map as GoogleMap, Pin, useMap } from '@vis.gl/react-google-maps';
 import { AlertTriangle, CheckCircle2, Crosshair, Link2, MapPin, Plus, Search, X } from 'lucide-react';
 import { BusinessCategory, MedicalSource, MedicalStore } from '../types';
 import { useAuthWorkspace } from '../contexts/AuthWorkspaceContext';
@@ -28,6 +28,7 @@ interface AddMedicalModalProps {
 
 export const AddMedicalModal: React.FC<AddMedicalModalProps> = ({ prefill, onClose }) => {
   const { firebaseUser, activeMedicals, mapsApiKey, addMedical } = useAuthWorkspace();
+  const pickerMap = useMap('add-medical-picker-map');
 
   const [mode, setMode] = useState<'MANUAL' | 'MAPS_LINK'>(prefill?.mapsLink ? 'MAPS_LINK' : 'MANUAL');
   const [mapsLinkInput, setMapsLinkInput] = useState(prefill?.mapsLink || '');
@@ -59,6 +60,12 @@ export const AddMedicalModal: React.FC<AddMedicalModalProps> = ({ prefill, onClo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (pickerMap) {
+      pickerMap.panTo({ lat, lng });
+    }
+  }, [pickerMap, lat, lng]);
 
   const districtOptions = useMemo(() => getDistrictsForState(stateVal), [stateVal]);
   const talukaOptions = useMemo(
@@ -525,11 +532,16 @@ export const AddMedicalModal: React.FC<AddMedicalModalProps> = ({ prefill, onClo
               <div className="h-52 rounded-lg border border-slate-200 overflow-hidden bg-slate-100">
                 {mapsApiKey ? (
                   <GoogleMap
+                    id="add-medical-picker-map"
                     mapId="DEMO_MAP_ID"
                     defaultCenter={{ lat, lng }}
-                    center={{ lat, lng }}
                     defaultZoom={stateVal ? 8 : 5}
                     gestureHandling="greedy"
+                    isFractionalZoomEnabled={true}
+                    rotateControl={true}
+                    headingInteractionEnabled={true}
+                    tiltInteractionEnabled={true}
+                    zoomControl={true}
                     internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
                     style={{ width: '100%', height: '100%' }}
                     onClick={(ev) => {

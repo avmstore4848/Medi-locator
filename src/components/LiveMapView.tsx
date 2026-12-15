@@ -41,6 +41,7 @@ import {
 } from '../lib/placesHelpers';
 import { formatFirestoreErrorMessage } from '../lib/firebase';
 import { FreeIndiaMap, FreeMapMarker } from './FreeIndiaMap';
+import { InteractiveMapFrame } from './InteractiveMapFrame';
 
 interface LiveMapViewProps {
   onSelectMedical: (med: MedicalStore) => void;
@@ -67,6 +68,7 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
   const [categoryFilter, setCategoryFilter] = useState<'RETAIL_MEDICAL' | 'WHOLESALE' | 'ALL'>('RETAIL_MEDICAL');
   const [showDiscovered, setShowDiscovered] = useState(true);
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [searchedMapCenter, setSearchedMapCenter] = useState<{ lat: number; lng: number; label: string } | null>(null);
   const [locating, setLocating] = useState(false);
 
   const [suggestions, setSuggestions] = useState<google.maps.places.AutocompleteSuggestion[]>([]);
@@ -504,7 +506,20 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
 
       {/* Map + Inside-Map Medical List Split Grid */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-        <div className="xl:col-span-8 relative rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[440px] lg:h-[580px]">
+        <InteractiveMapFrame
+          className="xl:col-span-8 rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[440px] lg:h-[580px]"
+          locatingGps={locating}
+          onDetectGps={handleUseMyLocation}
+          onSearchLocation={(res) => {
+            setSearchedMapCenter({ lat: res.lat, lng: res.lng, label: res.label });
+            setSearchText(res.query);
+            if (map) {
+              map.panTo({ lat: res.lat, lng: res.lng });
+              map.setZoom(res.pincode ? 13 : 12);
+            }
+            void handleSearchGooglePharmacies({ lat: res.lat, lng: res.lng }, `${res.label}, India`);
+          }}
+        >
           {mapsApiKey ? (
             <>
               <GoogleMap
@@ -512,6 +527,11 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
                 defaultCenter={INDIA_CENTER}
                 defaultZoom={5}
                 gestureHandling="greedy"
+                isFractionalZoomEnabled={true}
+                rotateControl={true}
+                headingInteractionEnabled={true}
+                tiltInteractionEnabled={true}
+                zoomControl={true}
                 internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
                 style={{ width: '100%', height: '100%' }}
               >
@@ -672,6 +692,7 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
           ) : (
             <FreeIndiaMap
               center={
+                searchedMapCenter ||
                 userLocation ||
                 (districtFilter && stateFilter
                   ? getDistrictCenter(stateFilter, districtFilter)
@@ -679,9 +700,10 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
                     ? getStateCenter(stateFilter)
                     : INDIA_CENTER)
               }
-              zoom={userLocation ? 12 : districtFilter ? 10 : stateFilter ? 7 : 5}
+              zoom={searchedMapCenter ? 12 : userLocation ? 12 : districtFilter ? 10 : stateFilter ? 7 : 5}
               userLocation={userLocation ? { ...userLocation, label: 'Your Current Location' } : null}
-              fitMarkersBounds={!userLocation && filteredSaved.length + (showDiscovered ? discovered.length : 0) > 1}
+              searchCenter={searchedMapCenter}
+              fitMarkersBounds={!searchedMapCenter && !userLocation && filteredSaved.length + (showDiscovered ? discovered.length : 0) > 1}
               selectedMarkerId={
                 selected
                   ? selected.kind === 'SAVED'
@@ -737,7 +759,7 @@ export const LiveMapView: React.FC<LiveMapViewProps> = ({ onSelectMedical, onOpe
               ]}
             />
           )}
-        </div>
+        </InteractiveMapFrame>
 
         {/* Inside-Map Medical Store List Panel */}
         <div className="xl:col-span-4 rounded-xl border border-slate-200 bg-white overflow-hidden">

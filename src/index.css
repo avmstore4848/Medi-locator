@@ -32,3 +32,15 @@
     scroll-behavior: auto !important;
   }
 }
+
+.maplibregl-canvas,
+.leaflet-container {
+  touch-action: none !important;
+}
+
+.maplibregl-popup-content {
+  border-radius: 12px !important;
+  padding: 10px 12px !important;
+  box-shadow: 0 10px 25px rgba(15, 23, 42, 0.16) !important;
+}
+

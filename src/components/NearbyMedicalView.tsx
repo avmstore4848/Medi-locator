@@ -48,6 +48,7 @@ import {
 } from '../lib/placesHelpers';
 import { formatFirestoreErrorMessage } from '../lib/firebase';
 import { FreeIndiaMap, FreeMapMarker } from './FreeIndiaMap';
+import { InteractiveMapFrame } from './InteractiveMapFrame';
 import { MapCircle } from './MapCircle';
 import { RouteDisplay, RouteSummaryInfo } from './RouteDisplay';
 
@@ -119,6 +120,7 @@ export const NearbyMedicalView: React.FC = () => {
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [searchedPin, setSearchedPin] = useState<string | null>(null);
+  const [showRadiusCircle, setShowRadiusCircle] = useState<boolean>(true);
   const autoTriedGpsRef = useRef(false);
 
   const activeOrigin = userLocation || coords;
@@ -979,7 +981,25 @@ export const NearbyMedicalView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[440px] lg:h-[510px] relative">
+              <InteractiveMapFrame
+                className="rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[440px] lg:h-[510px]"
+                hasCircle={true}
+                showCircle={showRadiusCircle}
+                onToggleCircle={() => setShowRadiusCircle((v) => !v)}
+                locatingGps={locating}
+                onDetectGps={() => detectLocation(false)}
+                onSearchLocation={(res) => {
+                  setSearchedPin(res.pincode || null);
+                  setCoords({ lat: res.lat, lng: res.lng });
+                  setLocationLabel(res.label);
+                  setAreaInput(res.label);
+                  setError(null);
+                  if (map) {
+                    map.panTo({ lat: res.lat, lng: res.lng });
+                    map.setZoom(res.pincode ? 13 : 12);
+                  }
+                }}
+              >
                 {mapsApiKey ? (
                   <GoogleMap
                     id="nearby-explorer-map"
@@ -987,6 +1007,11 @@ export const NearbyMedicalView: React.FC = () => {
                     defaultCenter={coords}
                     defaultZoom={13}
                     gestureHandling="greedy"
+                    isFractionalZoomEnabled={true}
+                    rotateControl={true}
+                    headingInteractionEnabled={true}
+                    tiltInteractionEnabled={true}
+                    zoomControl={true}
                     internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
                     style={{ width: '100%', height: '100%' }}
                     onClick={(ev) => {
@@ -998,27 +1023,19 @@ export const NearbyMedicalView: React.FC = () => {
                       }
                     }}
                   >
-                    <MapCircle
-                      mapId="nearby-explorer-map"
-                      center={coords}
-                      radiusMeters={radiusKm * 1000}
-                      editable={!pinMyLocationMode}
-                      draggable={!pinMyLocationMode}
-                      clickable={!pinMyLocationMode}
-                      strokeColor="#0D9488"
-                      fillColor="#14B8A6"
-                      fillOpacity={0.1}
-                      onRadiusMetersChange={(meters) => {
-                        const nextKm = Math.max(0.5, Math.min(2000, Math.round((meters / 1000) * 10) / 10));
-                        if (Math.abs(nextKm - radiusKm) >= 0.2) {
-                          applyRadiusKm(nextKm);
-                        }
-                      }}
-                      onCenterChange={(nextCenter) => {
-                        setCoords(nextCenter);
-                        setLocationLabel('Custom Map Circle');
-                      }}
-                    />
+                    {showRadiusCircle && (
+                      <MapCircle
+                        mapId="nearby-explorer-map"
+                        center={coords}
+                        radiusMeters={radiusKm * 1000}
+                        editable={false}
+                        draggable={false}
+                        clickable={false}
+                        strokeColor="#0D9488"
+                        fillColor="#14B8A6"
+                        fillOpacity={0.1}
+                      />
+                    )}
 
                     {activeOrigin && routeTarget && (
                       <RouteDisplay
@@ -1157,7 +1174,7 @@ export const NearbyMedicalView: React.FC = () => {
                         ? { ...coords, label: locationLabel || 'Search Area Center' }
                         : null
                     }
-                    radiusKm={radiusKm}
+                    radiusKm={showRadiusCircle ? radiusKm : undefined}
                     radiusColor="#0D9488"
                     routeTarget={routeTarget ? { lat: routeTarget.lat, lng: routeTarget.lng, name: routeTarget.name } : null}
                     interactivePinMode={pinMyLocationMode}
@@ -1221,7 +1238,7 @@ export const NearbyMedicalView: React.FC = () => {
                     ]}
                   />
                 )}
-              </div>
+              </InteractiveMapFrame>
 
               {/* Active Route Strip */}
               {routeTarget && (

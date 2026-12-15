@@ -51,6 +51,7 @@ import {
 } from '../lib/placesHelpers';
 import { formatFirestoreErrorMessage } from '../lib/firebase';
 import { FreeIndiaMap, FreeMapMarker } from './FreeIndiaMap';
+import { InteractiveMapFrame } from './InteractiveMapFrame';
 
 interface GeoBoundsBox {
   south: number;
@@ -212,6 +213,7 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
   const [markedPin, setMarkedPin] = useState<MarkedPointState | null>(null);
   const [markMode, setMarkMode] = useState(true);
   const [radiusKm, setRadiusKm] = useState<number>(5);
+  const [showRadiusCircle, setShowRadiusCircle] = useState<boolean>(true);
   const [locatingGps, setLocatingGps] = useState(false);
 
   // Synchronized Inspector Tabs
@@ -435,7 +437,7 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
 
   // Render Radius Circle around Marked Location via useRef
   useEffect(() => {
-    if (!map || !markedPin) {
+    if (!map || !markedPin || !showRadiusCircle) {
       if (radiusCircleRef.current) {
         radiusCircleRef.current.setMap(null);
       }
@@ -456,7 +458,7 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
     radiusCircleRef.current.setMap(map);
     radiusCircleRef.current.setCenter({ lat: markedPin.lat, lng: markedPin.lng });
     radiusCircleRef.current.setRadius(radiusKm * 1000);
-  }, [map, markedPin, radiusKm]);
+  }, [map, markedPin, radiusKm, showRadiusCircle]);
 
   useEffect(() => {
     return () => {
@@ -1110,9 +1112,35 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
           </div>
 
           {/* Map Box */}
-          <div className="relative rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[470px] lg:h-[600px]">
+          <InteractiveMapFrame
+            className="rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[470px] lg:h-[600px]"
+            hasCircle={Boolean(markedPin)}
+            showCircle={showRadiusCircle}
+            onToggleCircle={() => setShowRadiusCircle((v) => !v)}
+            locatingGps={locatingGps}
+            onDetectGps={handleLocateGpsPin}
+            onSearchLocation={(res) => {
+              if (map) {
+                map.panTo({ lat: res.lat, lng: res.lng });
+                map.setZoom(res.pincode ? 13 : 12);
+              }
+              setInspectorTab('NEARBY');
+              void placeAnchorPin(
+                {
+                  lat: res.lat,
+                  lng: res.lng,
+                  label: res.label,
+                  pincode: res.pincode,
+                  district: res.district || activePlaceTitle,
+                  state: res.state || selectedState,
+                  city: res.label,
+                },
+                false
+              );
+            }}
+          >
             {loadingTerritory && (
-              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 rounded-lg border border-slate-200 bg-white/95 px-3.5 py-2 shadow-sm inline-flex items-center gap-2 text-xs font-semibold text-slate-800">
+              <div className="absolute top-14 left-1/2 -translate-x-1/2 z-[450] rounded-lg border border-slate-200 bg-white/95 px-3.5 py-2 shadow-sm inline-flex items-center gap-2 text-xs font-semibold text-slate-800">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700" />
                 Loading {activePlaceTitle} boundary &amp; villages…
               </div>
@@ -1125,6 +1153,11 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
                   defaultCenter={{ lat: 21.7051, lng: 72.9959 }}
                   defaultZoom={9}
                   gestureHandling="greedy"
+                  isFractionalZoomEnabled={true}
+                  rotateControl={true}
+                  headingInteractionEnabled={true}
+                  tiltInteractionEnabled={true}
+                  zoomControl={true}
                   internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
                   style={{ width: '100%', height: '100%' }}
               onClick={(ev) => {
@@ -1403,7 +1436,7 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
                     ? { lat: markedPin.lat, lng: markedPin.lng, label: markedPin.label }
                     : null
                 }
-                radiusKm={markedPin ? radiusKm : undefined}
+                radiusKm={markedPin && showRadiusCircle ? radiusKm : undefined}
                 radiusColor="#0F766E"
                 interactivePinMode={markMode}
                 onMapClick={(clickedLat, clickedLng) => {
@@ -1500,7 +1533,7 @@ export const DistrictTerritoryMapView: React.FC<DistrictTerritoryMapViewProps> =
                 ]}
               />
             )}
-          </div>
+          </InteractiveMapFrame>
         </div>
 
         {/* Right: Synchronized District Inspector (Tab 1: All Villages & PINs | Tab 2: Nearby 4-Category Explorer) */}

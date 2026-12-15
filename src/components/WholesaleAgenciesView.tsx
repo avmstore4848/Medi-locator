@@ -59,6 +59,7 @@ import {
 } from '../lib/placesHelpers';
 import { formatFirestoreErrorMessage } from '../lib/firebase';
 import { FreeIndiaMap, FreeMapMarker } from './FreeIndiaMap';
+import { InteractiveMapFrame } from './InteractiveMapFrame';
 import { MapCircle } from './MapCircle';
 import { RouteDisplay, RouteSummaryInfo } from './RouteDisplay';
 
@@ -143,6 +144,7 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
   const [routeSummary, setRouteSummary] = useState<RouteSummaryInfo | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showRadiusCircle, setShowRadiusCircle] = useState<boolean>(true);
 
   const districtOptions = useMemo(
     () => (stateFilter ? getDistrictsForState(stateFilter) : []),
@@ -1186,7 +1188,29 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[440px] lg:h-[520px] relative">
+          <InteractiveMapFrame
+            className="rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[440px] lg:h-[520px]"
+            hasCircle={customRadiusKm > 0}
+            showCircle={showRadiusCircle}
+            onToggleCircle={() => setShowRadiusCircle((v) => !v)}
+            locatingGps={locating}
+            onDetectGps={() => handleUseGpsLocation(false)}
+            onSearchLocation={(res) => {
+              const nextCenter = { lat: res.lat, lng: res.lng };
+              setCustomCenter(nextCenter);
+              setNearbyGpsMode(false);
+              setSearchText(res.query);
+              if (map) {
+                map.panTo(nextCenter);
+                map.setZoom(res.pincode ? 12 : 10);
+              }
+              void runLiveWholesaleScan({
+                center: nextCenter,
+                locationText: res.label,
+                nearbyGps: false,
+              });
+            }}
+          >
             {mapsApiKey ? (
               <GoogleMap
                 id="wholesale-agencies-map"
@@ -1194,6 +1218,11 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
                 defaultCenter={targetCenter}
                 defaultZoom={7}
                 gestureHandling="greedy"
+                isFractionalZoomEnabled={true}
+                rotateControl={true}
+                headingInteractionEnabled={true}
+                tiltInteractionEnabled={true}
+                zoomControl={true}
                 internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
                 style={{ width: '100%', height: '100%' }}
                 onClick={(ev) => {
@@ -1205,27 +1234,17 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
                   }
                 }}
               >
-                {customRadiusKm > 0 && (
+                {showRadiusCircle && customRadiusKm > 0 && (
                   <MapCircle
                     mapId="wholesale-agencies-map"
                     center={targetCenter}
                     radiusMeters={customRadiusKm * 1000}
-                    editable={!pinMyLocationMode}
-                    draggable={!pinMyLocationMode}
-                    clickable={!pinMyLocationMode}
+                    editable={false}
+                    draggable={false}
+                    clickable={false}
                     strokeColor="#2563EB"
                     fillColor="#3B82F6"
                     fillOpacity={0.1}
-                    onRadiusMetersChange={(meters) => {
-                      const nextKm = Math.max(1, Math.min(2000, Math.round(meters / 1000)));
-                      if (Math.abs(nextKm - customRadiusKm) >= 1) {
-                        setCustomRadiusKm(nextKm);
-                        setRadiusDraft(String(nextKm));
-                      }
-                    }}
-                    onCenterChange={(nextCenter) => {
-                      setCustomCenter(nextCenter);
-                    }}
                   />
                 )}
 
@@ -1369,7 +1388,7 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
                 }
                 userLocation={gpsCoords ? { ...gpsCoords, label: gpsAreaLabel || 'Your Location' } : null}
                 searchCenter={customCenter ? { ...customCenter, label: 'Search Area Center' } : null}
-                radiusKm={customRadiusKm > 0 ? customRadiusKm : undefined}
+                radiusKm={showRadiusCircle && customRadiusKm > 0 ? customRadiusKm : undefined}
                 radiusColor="#2563EB"
                 routeTarget={routeTarget ? { lat: routeTarget.lat, lng: routeTarget.lng, name: routeTarget.name } : null}
                 interactivePinMode={pinMyLocationMode}
@@ -1459,7 +1478,7 @@ export const WholesaleAgenciesView: React.FC<WholesaleAgenciesViewProps> = ({
                 <span className="w-2.5 h-2.5 rounded-full bg-teal-600 inline-block" /> Saved
               </span>
             </div>
-          </div>
+          </InteractiveMapFrame>
 
           {/* Active Route Strip from My Location -> Selected Agency */}
           {routeTarget && (

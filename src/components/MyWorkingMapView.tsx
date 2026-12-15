@@ -34,6 +34,7 @@ import {
   formatWhatsAppLink,
 } from '../lib/geo';
 import { FreeIndiaMap, FreeMapMarker } from './FreeIndiaMap';
+import { InteractiveMapFrame } from './InteractiveMapFrame';
 
 interface MyWorkingMapViewProps {
   onSelectMedical: (med: MedicalStore) => void;
@@ -69,6 +70,7 @@ export const MyWorkingMapView: React.FC<MyWorkingMapViewProps> = ({
   const [selectedStore, setSelectedStore] = useState<MedicalStore | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [myLocation, setMyLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [customFocusCenter, setCustomFocusCenter] = useState<{ lat: number; lng: number; label: string } | null>(null);
   const [locatingGps, setLocatingGps] = useState(false);
 
   const handleMyLocation = async () => {
@@ -407,7 +409,23 @@ export const MyWorkingMapView: React.FC<MyWorkingMapViewProps> = ({
 
       {/* Map + Store List */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-        <div className="xl:col-span-7 relative rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[440px] lg:h-[560px]">
+        <InteractiveMapFrame
+          className="xl:col-span-7 rounded-xl border border-slate-200 overflow-hidden bg-slate-100 h-[440px] lg:h-[560px]"
+          locatingGps={locatingGps}
+          onDetectGps={handleMyLocation}
+          onSearchLocation={(res) => {
+            setCustomFocusCenter({ lat: res.lat, lng: res.lng, label: res.label });
+            if (map) {
+              map.panTo({ lat: res.lat, lng: res.lng });
+              map.setZoom(res.pincode ? 13 : 12);
+            }
+            setNotice(
+              lang === 'gu'
+                ? `મેપ "${res.label}" પર કેન્દ્રિત થયો.`
+                : `Map centered on ${res.label}.`
+            );
+          }}
+        >
           {mapsApiKey ? (
             <GoogleMap
               id="my-working-map"
@@ -415,6 +433,11 @@ export const MyWorkingMapView: React.FC<MyWorkingMapViewProps> = ({
               defaultCenter={GUJARAT_DEFAULT_CENTER}
               defaultZoom={7}
               gestureHandling="greedy"
+              isFractionalZoomEnabled={true}
+              rotateControl={true}
+              headingInteractionEnabled={true}
+              tiltInteractionEnabled={true}
+              zoomControl={true}
               internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
               style={{ width: '100%', height: '100%' }}
             >
@@ -493,14 +516,18 @@ export const MyWorkingMapView: React.FC<MyWorkingMapViewProps> = ({
           ) : (
             <FreeIndiaMap
               center={
-                myLocation
-                  ? myLocation
-                  : filteredStores.length === 1
-                    ? { lat: filteredStores[0].lat, lng: filteredStores[0].lng }
-                    : GUJARAT_DEFAULT_CENTER
+                customFocusCenter
+                  ? { lat: customFocusCenter.lat, lng: customFocusCenter.lng }
+                  : myLocation
+                    ? myLocation
+                    : filteredStores.length === 1
+                      ? { lat: filteredStores[0].lat, lng: filteredStores[0].lng }
+                      : GUJARAT_DEFAULT_CENTER
               }
-              zoom={myLocation ? 13 : filteredStores.length === 1 ? 14 : 7}
-              fitMarkersBounds={!myLocation && filteredStores.length > 1}
+              zoom={customFocusCenter ? 12 : myLocation ? 13 : filteredStores.length === 1 ? 14 : 7}
+              userLocation={myLocation ? { ...myLocation, label: 'My Location' } : null}
+              searchCenter={customFocusCenter}
+              fitMarkersBounds={!customFocusCenter && !myLocation && filteredStores.length > 1}
               selectedMarkerId={selectedStore?.medicalId || null}
               onMarkerClick={(marker) => {
                 const found = filteredStores.find((s) => s.medicalId === marker.id);
@@ -556,7 +583,7 @@ export const MyWorkingMapView: React.FC<MyWorkingMapViewProps> = ({
               <span className="w-2.5 h-2.5 rounded-full bg-teal-600 inline-block" /> Saved
             </span>
           </div>
-        </div>
+        </InteractiveMapFrame>
 
         {/* Synchronized Working Store List */}
         <div className="xl:col-span-5 rounded-xl border border-slate-200 bg-white overflow-hidden">

@@ -58,6 +58,7 @@ import {
 } from '../lib/placesHelpers';
 import { formatFirestoreErrorMessage } from '../lib/firebase';
 import { FreeIndiaMap, FreeMapMarker } from './FreeIndiaMap';
+import { InteractiveMapFrame } from './InteractiveMapFrame';
 
 interface DistrictDirectoryViewProps {
   onSelectMedical: (med: MedicalStore) => void;
@@ -117,6 +118,7 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
   const [scanNotice, setScanNotice] = useState<string | null>(null);
   const [savingPlaceId, setSavingPlaceId] = useState<string | null>(null);
   const [mapSelected, setMapSelected] = useState<MapSelected | null>(null);
+  const [customExploreCenter, setCustomExploreCenter] = useState<{ lat: number; lng: number; label: string } | null>(null);
   const [activeListTab, setActiveListTab] = useState<'saved' | 'discovered'>('saved');
 
   const retailActiveMedicals = useMemo(
@@ -506,6 +508,10 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
     }
     return { center: { lat: 22.5937, lng: 78.9629 }, zoom: 5 };
   }, [scopedSavedStores, discovered, selectedState, selectedDistrict, selectedTaluka, selectedVillage, selectedPincode, talukasForDistrict]);
+
+  useEffect(() => {
+    setCustomExploreCenter(null);
+  }, [selectedState, selectedDistrict, selectedTaluka, selectedVillage, selectedPincode]);
 
   useEffect(() => {
     if (!map) return;
@@ -1683,7 +1689,16 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
               </div>
             </div>
 
-            <div className="h-[300px] bg-slate-100 relative">
+            <InteractiveMapFrame
+              className="h-[340px] lg:h-[380px] bg-slate-100"
+              onSearchLocation={(res) => {
+                setCustomExploreCenter({ lat: res.lat, lng: res.lng, label: res.label });
+                if (map) {
+                  map.panTo({ lat: res.lat, lng: res.lng });
+                  map.setZoom(res.pincode ? 13 : 12);
+                }
+              }}
+            >
               {mapsApiKey ? (
                 <GoogleMap
                   id="district-explorer-map"
@@ -1691,6 +1706,11 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
                   defaultCenter={targetMapView.center}
                   defaultZoom={targetMapView.zoom}
                   gestureHandling="greedy"
+                  isFractionalZoomEnabled={true}
+                  rotateControl={true}
+                  headingInteractionEnabled={true}
+                  tiltInteractionEnabled={true}
+                  zoomControl={true}
                   internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
                   style={{ width: '100%', height: '100%' }}
                 >
@@ -1733,12 +1753,13 @@ export const DistrictDirectoryView: React.FC<DistrictDirectoryViewProps> = ({
                 </GoogleMap>
               ) : (
                 <FreeIndiaMap
-                  center={targetMapView.center}
-                  zoom={targetMapView.zoom}
+                  center={customExploreCenter || targetMapView.center}
+                  zoom={customExploreCenter ? 12 : targetMapView.zoom}
+                  searchCenter={customExploreCenter}
                   markers={freeDirectoryMarkers}
                 />
               )}
-            </div>
+            </InteractiveMapFrame>
           </div>
 
           {scanning && scanProgress && (
